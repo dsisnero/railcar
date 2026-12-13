@@ -1,0 +1,153 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Observe real argument types by running code, and record what a method actually
+# receives. This is the type oracle for parameters that Ruby leaves untyped:
+#
+#   def initialize(options)      # no type anywhere in the source
+#     options.fetch :value
+#
+# Static inference cannot resolve that, because the type lives at the call
+# sites. This asks the only thing that knows: the running program.
+#
+# Why this exists rather than an existing tool:
+#
+#   rbs prototype rb       static, from the AST -- every type is `untyped`
+#   rbs prototype runtime  loads the code, but only introspects arity, and is
+#                          deprecated; still every type is `untyped`
+#   srb tc --suggest-typed static; Tapioca loads the app but only to enumerate
+#                          constants and methods, never argument types
+#   typeprof               the only tool designed for call-site inference, but
+#                          it is static (abstract interpretation), and 0.31.1
+#                          is inert on Ruby 4.0 -- it emits zero bytes
+#
+# Nothing standard collects argument types at runtime. TracePoint does, because
+# it hands you the callee's parameter names plus a binding holding the values.
+# This is the same approach MonkeyType takes for Python.
+#
+# Caveats worth stating plainly:
+#   - Only observed call sites are covered. An untested branch yields no type.
+#   - Observations are whatever the driver exercised, not the full domain.
+#   - It is a complement to static inference, not a replacement: use it for
+#     parameters and returns that static analysis cannot resolve.
+#
+# Usage:
+#   ruby tools/observe.rb --prefix Terminal --driver driver.rb
+#   ruby tools/observe.rb --prefix Terminal --driver driver.rb --out obs.json
+#
+# `--driver` is any Ruby file that exercises the library; typically a gem's
+# test suite entry point, or a script calling its public API.
+
+require "json"
+require "optparse"
+
+OPTIONS = { prefix: nil, driver: nil, out: nil, depth: 2 }
+
+OptionParser.new do |o|
+  o.banner = "usage: ruby tools/observe.rb --driver FILE [options]"
+  o.on("--prefix STR", "only observe classes whose name starts with STR") { |v| OPTIONS[:prefix] = v }
+  o.on("--driver FILE", "Ruby file that exercises the library") { |v| OPTIONS[:driver] = v }
+  o.on("--out FILE", "write JSON here (default: stdout)") { |v| OPTIONS[:out] = v }
+  o.on("--depth N", Integer, "container nesting to describe (default 2)") { |v| OPTIONS[:depth] = v }
+  o.on("-h", "--help") { puts o; exit 0 }
+end.parse!
+
+abort "no --driver given" unless OPTIONS[:driver]
+abort "driver not found: #{OPTIONS[:driver]}" unless File.exist?(OPTIONS[:driver])
+
+# Describe a value as a type: a class name, plus the shape of any container.
+def describe(value, depth)
+  return nil if value.nil?
+
+  case value
+  when Hash
+    return "Hash" if depth <= 0 || value.empty?
+    {
+      "class"  => "Hash",
+      "keys"   => value.keys.map { |k| describe(k, depth - 1) }.compact.uniq.sort_by(&:to_s),
+      "values" => value.values.map { |v| describe(v, depth - 1) }.compact.uniq.sort_by(&:to_s),
+    }
+  when Array
+    return "Array" if depth <= 0 || value.empty?
+    {
+      "class"    => "Array",
+      "elements" => value.map { |v| describe(v, depth - 1) }.compact.uniq.sort_by(&:to_s),
+    }
+  else
+    value.class.name
+  end
+end
+
+# Merge two descriptions so repeated observations become a union.
+def merge(a, b)
+  return b if a.nil?
+  return a if b.nil?
+  return a if a == b
+
+  if a.is_a?(Hash) && b.is_a?(Hash) && a["class"] == b["class"]
+    case a["class"]
+    when "Hash"
+      { "class" => "Hash",
+        "keys" => (Array(a["keys"]) | Array(b["keys"])).sort_by(&:to_s),
+        "values" => (Array(a["values"]) | Array(b["values"])).sort_by(&:to_s) }
+    when "Array"
+      { "class" => "Array",
+        "elements" => (Array(a["elements"]) | Array(b["elements"])).sort_by(&:to_s) }
+    else
+      [a, b]
+    end
+  else
+    [a, b]
+  end
+end
+
+# {class => {method => {param => [type, count]}}}
+observed = Hash.new { |h, k| h[k] = Hash.new { |h2, k2| h2[k2] = Hash.new { |h3, k3| h3[k3] = { type: nil, count: 0 } } } }
+
+KINDS = %i[req opt keyreq key].freeze
+
+trace = TracePoint.new(:call) do |tp|
+  klass = tp.defined_class
+  next if klass.nil?
+  name = klass.to_s
+  next if OPTIONS[:prefix] && !name.start_with?(OPTIONS[:prefix])
+
+  binding = tp.binding
+  next unless binding
+
+  tp.parameters.each do |kind, param|
+    next unless param && KINDS.include?(kind)
+    value = begin
+      binding.local_variable_get(param)
+    rescue NameError
+      next
+    end
+
+    slot = observed[name][tp.method_id.to_s][param.to_s]
+    slot[:type] = merge(slot[:type], describe(value, OPTIONS[:depth]))
+    slot[:count] += 1
+  end
+end
+
+trace.enable
+begin
+  load File.expand_path(OPTIONS[:driver])
+rescue SystemExit
+  # A test suite exiting is still a successful observation run.
+ensure
+  trace.disable
+end
+
+result = observed.each_with_object({}) do |(klass, methods), acc|
+  acc[klass] = methods.each_with_object({}) do |(method, params), m|
+    m[method] = params.transform_values { |v| { "type" => v[:type], "observations" => v[:count] } }
+  end
+end
+
+output = JSON.pretty_generate(result)
+if path = OPTIONS[:out]
+  File.write(path, output)
+  warn "observed #{result.size} classes -> #{path}"
+else
+  puts output
+end
