@@ -291,6 +291,45 @@ module Prism
         skip_optional_location
         skip_location
         node
+      when 43 # ConstantTargetNode: constant
+        node = ConstantTargetNode.new
+        node.name = read_constant
+        node
+      when 70 # ImplicitRestNode: (no fields)
+        ImplicitRestNode.new
+      when 80 # InstanceVariableTargetNode: constant
+        node = InstanceVariableTargetNode.new
+        node.name = read_constant
+        node
+      when 84 # InterpolatedRegularExpressionNode: location, node[], location
+        node = InterpolatedRegularExpressionNode.new
+        skip_location
+        node.parts = read_node_array
+        skip_location
+        node
+      when 97 # LocalVariableTargetNode: constant, uint32
+        node = LocalVariableTargetNode.new
+        node.name = read_constant
+        read_varuint # depth
+        node
+      when 105 # MultiTargetNode: node[], node?, node[], location?, location?
+        node = MultiTargetNode.new
+        node.lefts = read_node_array
+        node.rest = read_optional_node
+        node.rights = read_node_array
+        skip_optional_location
+        skip_optional_location
+        node
+      when 106 # MultiWriteNode: node[], node?, node[], loc?, loc?, location, node
+        node = MultiWriteNode.new
+        node.lefts = read_node_array
+        node.rest = read_optional_node
+        node.rights = read_node_array
+        skip_optional_location
+        skip_optional_location
+        skip_location # operator_loc
+        node.value = read_node
+        node
       when 54 # FloatNode: double
         node = FloatNode.new
         node.value = read_double
@@ -318,6 +357,13 @@ module Prism
         node.right = read_node
         skip_location
         node
+      when 125 # RegularExpressionNode: location, location, location, string
+        node = RegularExpressionNode.new
+        skip_location # opening_loc
+        skip_location # content_loc
+        skip_location # closing_loc
+        node.unescaped = read_string
+        node
       when 122 # RangeNode: node?, node?, location
         node = RangeNode.new
         node.left = read_optional_node
@@ -330,6 +376,11 @@ module Prism
         node = ReturnNode.new
         skip_location
         node.arguments = read_optional_node
+        node
+      when 139 # SplatNode: location, node?
+        node = SplatNode.new
+        skip_location
+        node.expression = read_optional_node
         node
       when 146 # UnlessNode: location, node, location?, node?, node?, location?
         node = UnlessNode.new

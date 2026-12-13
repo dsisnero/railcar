@@ -127,34 +127,42 @@ a cause. A case that fails should fail for one reason.
 
 ## Baseline
 
-Measured on 2026-12-13, after the Crystal-only cleanup:
+Measured after multiple assignment, regex literals, method signatures and
+empty-collection inference landed:
 
 ```
-25 cases, 1 pass (4.0%)
+28 cases, 4 pass (14.3%)
 
   COMPILE   24
 ```
 
-Two things worth reading from that:
+Most remaining failures are `COMPILE`, and for a specific reason: Ruby is
+untyped where Crystal is not. The recurring shapes are
 
-- **Nothing fails at `TRANSPILE`.** Translation never aborts on a construct it
-  doesn't understand, so the emitted code is syntactically valid Crystal. It
-  fails to *type-check*, because Ruby's core API and Crystal's diverge in names
-  and in types (`String#include?` vs `includes?`, `Integer` vs `Int`, Ruby's
-  `[]` slice with two arguments, nil unions). Partial translation is the point:
-  the approximation is emitted, marked, and can be triaged.
-- **The first passing case is `240_string_length_multibyte`**, which pins
-  `String#length` → `String#size` across ASCII, Latin-1, CJK and emoji. It is
-  the only mapping implemented so far, and it exists to prove the loop works
-  end to end: Ruby oracle → transpile → compile → run → identical output.
+- a parameter whose type is only knowable from its call sites
+  (`def initialize(options)` then `options.fetch :value`),
+- a Ruby class used as a value (`Hash === options`, `Integer === 4`),
+- `[]`/`{}` with no inferable element type.
 
-Top degraded node types across the corpus, i.e. the syntax still to build:
+Those are type-inference problems, not missing syntax. Syntax coverage has
+moved far faster than execution because of it.
+
+Corpus census (652 files, 174 translating cleanly):
 
 ```
-RangeNode  34   LocalVariableTargetNode 30   InNode 10   WhenNode 9
-ModuleNode  8   YieldNode 8                  ConstantWriteNode 7
-RescueNode  7   RegularExpressionNode 6      MultiWriteNode 6
+gem               files  clean  markers
+builder               6      3       34
+terminal-table       10      5       43
+mustache             10      4       42
+kramdown             55     11      329
+hexapdf             260     76     2092   (census, AGPL-3.0)
+rouge               301     75     1475   (census)
 ```
+
+The largest remaining driver-tier markers are regex literals, multiple
+assignment and `case/when` — but terminal-table is blocked not by those, it is
+blocked by an untyped parameter (see above), which is the dynamic tier's
+problem.
 
 ## The dynamic suite
 

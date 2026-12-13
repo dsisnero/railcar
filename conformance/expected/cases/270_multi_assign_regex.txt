@@ -1,0 +1,9 @@
+3
+10
+[20, 30]
+7-8
+pq
+match
+case-insensitive
+interpolated
+no digits

@@ -142,26 +142,17 @@ module Railcar
           case part
           when Prism::StringNode
             locate(Crystal::StringLiteral.new(part.value), part).as(Crystal::ASTNode)
-          when Prism::EmbeddedStatementsNode
-            if stmts = part.statements
-              case stmts
-              when Prism::StatementsNode
-                if stmts.body.size == 1
-                  translate(stmts.body[0])
-                else
-                  Crystal::Expressions.new(stmts.body.map { |s| translate(s) })
-                end
-              else
-                translate(stmts)
-              end
-            else
-              Crystal::Nop.new.as(Crystal::ASTNode)
-            end
           else
             translate(part)
           end
         end
         locate(Crystal::StringInterpolation.new(parts), node)
+
+      # `#{...}` inside a string or regex. Handled on its own so interpolation
+      # works in every container (string, regex, symbol, xstring) rather than
+      # only the one that had a special case inlined.
+      when Prism::EmbeddedStatementsNode
+        translate_embedded_statements(node)
 
       when Prism::SymbolNode
         locate(Crystal::SymbolLiteral.new(node.value), node)
@@ -278,6 +269,28 @@ module Railcar
       when Prism::ConstantWriteNode
         target = locate(Crystal::Path.new(node.name), node)
         locate(Crystal::Assign.new(target, translate(node.value)), node)
+
+      when Prism::MultiWriteNode
+        translate_multi_write(node)
+
+      when Prism::LocalVariableTargetNode
+        locate(Crystal::Var.new(node.name), node)
+
+      when Prism::InstanceVariableTargetNode
+        locate(Crystal::InstanceVar.new(node.name), node)
+
+      when Prism::ConstantTargetNode
+        locate(Crystal::Path.new(node.name), node)
+
+      when Prism::SplatNode
+        expr = node.expression ? translate(node.expression.not_nil!) : Crystal::Var.new("")
+        locate(Crystal::Splat.new(expr), node)
+
+      when Prism::RegularExpressionNode
+        translate_regex(node)
+
+      when Prism::InterpolatedRegularExpressionNode
+        translate_interpolated_regex(node)
 
       # --- Containers ---
       when Prism::ParenthesesNode
@@ -416,6 +429,117 @@ module Railcar
       return "" if length == 0
       return "" if start.to_i64 + length.to_i64 > @source.bytesize
       @source.byte_slice(start, length)
+    end
+
+    private def translate_embedded_statements(node : Prism::EmbeddedStatementsNode) : Crystal::ASTNode
+      statements = node.statements
+      return Crystal::StringLiteral.new("") unless statements
+
+      case statements
+      when Prism::StatementsNode
+        return Crystal::StringLiteral.new("") if statements.body.empty?
+        return translate(statements.body[0]) if statements.body.size == 1
+        Crystal::Expressions.new(statements.body.map { |s| translate(s) })
+      else
+        translate(statements)
+      end
+    end
+
+    # Ruby regex flags are not Crystal's: Ruby's /i and /x map directly, but
+    # Ruby's /m means "dot matches newline" while Crystal's MULTILINE means
+    # "^ and $ match line boundaries". Crystal exposes no DOTALL, so /m cannot
+    # be represented; it is reported rather than approximated.
+    REGEX_IGNORE_CASE = 4_u32
+    REGEX_EXTENDED    = 8_u32
+    REGEX_MULTI_LINE  = 16_u32
+
+    private def regex_options(flags : UInt32, node : Prism::Node) : Regex::Options
+      options = Regex::Options::None
+      options |= Regex::Options::IGNORE_CASE if (flags & REGEX_IGNORE_CASE) != 0
+      options |= Regex::Options::EXTENDED if (flags & REGEX_EXTENDED) != 0
+      if (flags & REGEX_MULTI_LINE) != 0
+        Notes.tag(Crystal::Nop.new, record_note("RegexDotAllOption", node))
+      end
+      options
+    end
+
+    private def translate_regex(node : Prism::RegularExpressionNode) : Crystal::ASTNode
+      options = regex_options(node.flags, node)
+      begin
+        # Validate now: Crystal would reject the same pattern at compile time,
+        # and a bad regex in one file should not stop the transpile.
+        Regex.new(node.unescaped, options)
+        locate(Crystal::RegexLiteral.new(Crystal::StringLiteral.new(node.unescaped), options), node)
+      rescue
+        # Ruby's regex dialect is Onigmo, Crystal's is PCRE2. A pattern that
+        # only Onigmo accepts must not take the whole transpile down.
+        note = record_note("IncompatibleRegex", node)
+        result = locate(Crystal::StringLiteral.new(node.unescaped), node)
+        Notes.tag(result, note)
+        result
+      end
+    end
+
+    # An interpolated regex is built at runtime: Regex.new(<string>).
+    private def translate_interpolated_regex(node : Prism::InterpolatedRegularExpressionNode) : Crystal::ASTNode
+      parts = node.parts.map { |part| translate(part) }
+      str = Crystal::StringInterpolation.new(parts)
+      call = Crystal::Call.new(Crystal::Path.new("Regex"), "new", [str.as(Crystal::ASTNode)])
+      locate(call, node)
+    end
+
+    # `a, b = 1, 2` / `a, *rest = list`. Crystal has MultiAssign, so the targets
+    # map directly; the right-hand ArrayLiteral is unpacked into values when
+    # present, otherwise the single value is used as-is.
+    private def translate_multi_write(node : Prism::MultiWriteNode) : Crystal::ASTNode
+      targets = [] of Crystal::ASTNode
+      node.lefts.each { |t| targets << multi_target(t) }
+      if rest = node.rest
+        targets << multi_target(rest)
+      end
+      node.rights.each { |t| targets << multi_target(t) }
+
+      values = case value = node.value
+               when Prism::ArrayNode
+                 value.elements.map { |e| translate(e) }
+               else
+                 [translate(value)]
+               end
+
+      assign = locate(Crystal::MultiAssign.new(targets, values), node)
+
+      # Crystal collects a splat target as a Tuple; Ruby collects an Array.
+      # Restore Array semantics with a follow-up conversion, which matters as
+      # soon as the variable is inspected or mutated.
+      if (rest = node.rest).is_a?(Prism::SplatNode) &&
+         (expr = rest.as(Prism::SplatNode).expression).is_a?(Prism::LocalVariableTargetNode)
+        name = expr.as(Prism::LocalVariableTargetNode).name
+        var = Crystal::Var.new(name)
+        return Crystal::Expressions.new([
+          assign,
+          Crystal::Assign.new(Crystal::Var.new(name), Crystal::Call.new(var, "to_a")),
+        ] of Crystal::ASTNode)
+      end
+
+      assign
+    end
+
+    # A multi-assignment target is a variable reference, optionally splatted.
+    private def multi_target(node : Prism::Node) : Crystal::ASTNode
+      case node
+      when Prism::SplatNode
+        inner = node.expression ? multi_target(node.expression.not_nil!) : Crystal::Var.new("")
+        Crystal::Splat.new(inner)
+      when Prism::LocalVariableTargetNode      then Crystal::Var.new(node.name)
+      when Prism::InstanceVariableTargetNode   then Crystal::InstanceVar.new(node.name)
+      when Prism::ConstantTargetNode           then Crystal::Path.new(node.name)
+      when Prism::MultiTargetNode
+        # Nested destructuring has no direct Crystal form; take the inner names.
+        node.lefts.first?.try { |inner| multi_target(inner) } || Crystal::Var.new("")
+      when Prism::ImplicitRestNode             then Crystal::Var.new("")
+      else
+        translate(node)
+      end
     end
 
     # --- Hash translation ---

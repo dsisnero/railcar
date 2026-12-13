@@ -294,6 +294,71 @@ module Prism
     property value : Float64 = 0.0
   end
 
+  class MultiWriteNode < Node
+    property lefts : Array(Node) = [] of Node
+    property rest : Node? = nil
+    property rights : Array(Node) = [] of Node
+    property value : Node = GenericNode.new(0)
+
+    def children : Array(Node)
+      result = [] of Node
+      result.concat(lefts)
+      result << rest.not_nil! if rest
+      result.concat(rights)
+      result << value
+      result
+    end
+  end
+
+  class MultiTargetNode < Node
+    property lefts : Array(Node) = [] of Node
+    property rest : Node? = nil
+    property rights : Array(Node) = [] of Node
+
+    def children : Array(Node)
+      result = [] of Node
+      result.concat(lefts)
+      result << rest.not_nil! if rest
+      result.concat(rights)
+      result
+    end
+  end
+
+  class LocalVariableTargetNode < Node
+    property name : String = ""
+  end
+
+  class InstanceVariableTargetNode < Node
+    property name : String = ""
+  end
+
+  class ConstantTargetNode < Node
+    property name : String = ""
+  end
+
+  class SplatNode < Node
+    property expression : Node? = nil
+
+    def children : Array(Node)
+      expression ? [expression.not_nil!] : [] of Node
+    end
+  end
+
+  class ImplicitRestNode < Node
+  end
+
+  class RegularExpressionNode < Node
+    property unescaped : String = ""
+  end
+
+  class InterpolatedRegularExpressionNode < Node
+    property parts : Array(Node) = [] of Node
+
+    def children : Array(Node)
+      parts
+    end
+  end
+
   class ParametersNode < Node
     property requireds : Array(Node) = [] of Node
     property optionals : Array(Node) = [] of Node
