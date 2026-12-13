@@ -3,6 +3,7 @@ require "./generator/rbs_generator"
 require "./generator/source_parser"
 require "./generator/prism_translator"
 require "./filters/ruby_methods"
+require "./filters/empty_collection_types"
 require "./generator/comment_emitter"
 require "compiler/crystal/formatter"
 
@@ -36,6 +37,8 @@ if idx = ARGV.index("--emit")
     ast = Railcar::PrismTranslator.translate(source, path)
     # Crystal-target Ruby compatibility renames (e.g. .length -> .size).
     ast = ast.transform(Railcar::RubyMethods.new)
+    # Ruby's collections are untyped; Crystal needs an element type.
+    ast = Railcar::EmptyCollectionTypes.apply(ast)
     Railcar::Comments.emit(ast)
   rescue ex
     # Unparseable input is the one case with nothing to emit. Record it so the

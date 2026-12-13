@@ -84,6 +84,9 @@ module Railcar
       "WhileNode"                 => "while not lowered yet; condition and body were emitted as separate expressions",
       "WhenNode"                  => "when-clause emitted without its condition",
       "YieldNode"                 => "yield is not lowered yet; emitted as a call to the block parameter",
+      # Not a Prism construct: emitted by a lowering pass rather than the
+      # translator, so it carries the synthetic code T000.
+      "EmptyCollectionLiteral"    => "empty collection literal with no inferable element type; Crystal needs [] of T, so this will not compile until a value is appended or the type is annotated",
     }
 
     DEFAULT_REASON = "no handler implemented for this node type; emitted its children as a sequence"
@@ -103,7 +106,8 @@ module Railcar
       if id = NODE_TYPE_IDS[node_type]?
         "T%03d" % id
       else
-        "T???"
+        # Synthetic note from a lowering pass, not a Prism node type.
+        "T000"
       end
     end
 

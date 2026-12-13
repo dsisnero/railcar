@@ -294,6 +294,66 @@ module Prism
     property value : Float64 = 0.0
   end
 
+  class ParametersNode < Node
+    property requireds : Array(Node) = [] of Node
+    property optionals : Array(Node) = [] of Node
+    property rest : Node? = nil
+    property posts : Array(Node) = [] of Node
+    property keywords : Array(Node) = [] of Node
+    property keyword_rest : Node? = nil
+    property block : Node? = nil
+
+    def children : Array(Node)
+      result = [] of Node
+      result.concat(requireds)
+      result.concat(optionals)
+      result << rest.not_nil! if rest
+      result.concat(posts)
+      result.concat(keywords)
+      result << keyword_rest.not_nil! if keyword_rest
+      result << block.not_nil! if block
+      result
+    end
+  end
+
+  class RequiredParameterNode < Node
+    property name : String = ""
+  end
+
+  class OptionalParameterNode < Node
+    property name : String = ""
+    property default_value : Node = GenericNode.new(0)
+
+    def children : Array(Node)
+      [default_value]
+    end
+  end
+
+  class RestParameterNode < Node
+    property name : String = ""
+  end
+
+  class RequiredKeywordParameterNode < Node
+    property name : String = ""
+  end
+
+  class OptionalKeywordParameterNode < Node
+    property name : String = ""
+    property default_value : Node = GenericNode.new(0)
+
+    def children : Array(Node)
+      [default_value]
+    end
+  end
+
+  class KeywordRestParameterNode < Node
+    property name : String = ""
+  end
+
+  class BlockParameterNode < Node
+    property name : String = ""
+  end
+
   class AndNode < Node
     property left : Node = GenericNode.new(0)
     property right : Node = GenericNode.new(0)

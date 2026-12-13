@@ -96,10 +96,15 @@ module Railcar
         ), node)
 
       when Prism::DefNode
-        args = translate_def_params(node)
         body = node.body ? translate(node.body.not_nil!) : Crystal::Nop.new
         receiver = node.receiver ? translate(node.receiver.not_nil!) : nil
-        crystal_def = Crystal::Def.new(node.name, args, body: body, receiver: receiver)
+        params = build_def_args(node.parameters)
+        crystal_def = Crystal::Def.new(node.name, params[:args],
+          body: body,
+          receiver: receiver,
+          splat_index: params[:splat_index],
+          block_arg: params[:block_arg],
+          double_splat: params[:double_splat])
         locate(crystal_def, node)
 
       # --- Method calls ---
@@ -438,29 +443,81 @@ module Railcar
 
     # --- Parameter translation ---
 
-    private def translate_def_params(node : Prism::DefNode) : Array(Crystal::Arg)
+    # Build a Crystal parameter list from a Prism ParametersNode.
+    #
+    # Ruby and Crystal agree on required/optional/rest/keyword parameters, but
+    # Crystal separates keyword arguments from positional ones with a splat, so
+    # an anonymous `*` is inserted when keywords exist without a rest parameter.
+    #
+    # This previously used DefNode#locals, which silently turned every local
+    # variable in the method body into a parameter.
+    private def build_def_args(parameters : Prism::Node?)
       args = [] of Crystal::Arg
-      params = node.parameters
-      return args unless params
+      splat_index : Int32? = nil
+      double_splat : Crystal::Arg? = nil
+      block_arg : Crystal::Arg? = nil
 
-      # DefNode.parameters is a GenericNode (ParametersNode type 115)
-      # Its children are the parameter nodes
-      params.children.each do |child|
-        case child
-        when Prism::GenericNode
-          # RequiredParameterNode (127) — name is in a constant field
-          # We extract from locals instead
-        else
-          # Try to extract name
+      case parameters
+      when Prism::ParametersNode
+        parameters.requireds.each { |p| args << Crystal::Arg.new(parameter_name(p)) }
+
+        parameters.optionals.each do |p|
+          default = p.as(Prism::OptionalParameterNode).default_value
+          args << Crystal::Arg.new(parameter_name(p), default_value: translate(default))
+        end
+
+        if rest = parameters.rest
+          splat_index = args.size
+          args << Crystal::Arg.new(parameter_name(rest))
+        end
+
+        parameters.posts.each { |p| args << Crystal::Arg.new(parameter_name(p)) }
+
+        # Crystal requires named parameters to follow a bare `*`. It is only
+        # needed for named params: `def f(*, **opts)` is invalid, and `**opts`
+        # on its own needs no separator.
+        unless parameters.keywords.empty?
+          if splat_index.nil?
+            splat_index = args.size
+            args << Crystal::Arg.new("")
+          end
+        end
+
+        parameters.keywords.each do |p|
+          case p
+          when Prism::OptionalKeywordParameterNode
+            args << Crystal::Arg.new(p.name, default_value: translate(p.default_value))
+          when Prism::RequiredKeywordParameterNode
+            args << Crystal::Arg.new(p.name)
+          else
+            args << Crystal::Arg.new(parameter_name(p))
+          end
+        end
+
+        if kr = parameters.keyword_rest
+          double_splat = Crystal::Arg.new(parameter_name(kr))
+        end
+
+        if blk = parameters.block
+          block_arg = Crystal::Arg.new(parameter_name(blk))
         end
       end
 
-      # Use the locals list from DefNode as parameter names
-      node.locals.each do |name|
-        args << Crystal::Arg.new(name)
-      end
+      {args: args, splat_index: splat_index, double_splat: double_splat, block_arg: block_arg}
+    end
 
-      args
+    private def parameter_name(node : Prism::Node) : String
+      case node
+      when Prism::RequiredParameterNode        then node.name
+      when Prism::OptionalParameterNode        then node.name
+      when Prism::RestParameterNode            then node.name
+      when Prism::RequiredKeywordParameterNode then node.name
+      when Prism::OptionalKeywordParameterNode then node.name
+      when Prism::KeywordRestParameterNode     then node.name
+      when Prism::BlockParameterNode           then node.name
+      else
+        ""
+      end
     end
 
     private def translate_block_params(node : Prism::BlockNode) : Array(Crystal::Var)

@@ -241,6 +241,56 @@ module Prism
         node.value = read_node
         skip_location
         node
+      when 15 # BlockParameterNode: constant?, location?, location
+        node = BlockParameterNode.new
+        node.name = read_optional_constant_name
+        skip_optional_location
+        skip_location
+        node
+      when 91 # KeywordRestParameterNode: constant?, location?, location
+        node = KeywordRestParameterNode.new
+        node.name = read_optional_constant_name
+        skip_optional_location
+        skip_location
+        node
+      when 112 # OptionalKeywordParameterNode: constant, location, node
+        node = OptionalKeywordParameterNode.new
+        node.name = read_constant
+        skip_location
+        node.default_value = read_node
+        node
+      when 113 # OptionalParameterNode: constant, location, location, node
+        node = OptionalParameterNode.new
+        node.name = read_constant
+        skip_location
+        skip_location
+        node.default_value = read_node
+        node
+      when 115 # ParametersNode: node[], node[], node?, node[], node[], node?, node?
+        node = ParametersNode.new
+        node.requireds = read_node_array
+        node.optionals = read_node_array
+        node.rest = read_optional_node
+        node.posts = read_node_array
+        node.keywords = read_node_array
+        node.keyword_rest = read_optional_node
+        node.block = read_optional_node
+        node
+      when 126 # RequiredKeywordParameterNode: constant, location
+        node = RequiredKeywordParameterNode.new
+        node.name = read_constant
+        skip_location
+        node
+      when 127 # RequiredParameterNode: constant
+        node = RequiredParameterNode.new
+        node.name = read_constant
+        node
+      when 130 # RestParameterNode: constant?, location?, location
+        node = RestParameterNode.new
+        node.name = read_optional_constant_name
+        skip_optional_location
+        skip_location
+        node
       when 54 # FloatNode: double
         node = FloatNode.new
         node.value = read_double
@@ -561,6 +611,13 @@ module Prism
       else
         read_node
       end
+    end
+
+    # Like read_constant but tolerant of the absent (0) case.
+    private def read_optional_constant_name : String
+      id = read_varuint
+      return "" if id == 0
+      @constant_pool[id.to_i32 - 1]
     end
 
     private def read_location_span : {UInt32, UInt32}
