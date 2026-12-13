@@ -52,7 +52,16 @@ conformance: $(BUILD_DIR)/railcar
 conformance-update: $(BUILD_DIR)/railcar
 	ruby tools/conformance.rb --update
 
+# Real-world Ruby: fetch a pinned corpus of gems and count what the translator
+# can't handle yet. corpus/ is gitignored (HexaPDF is AGPL and must not be
+# vendored). See tools/corpus.rb for the driver vs census distinction.
+corpus: $(BUILD_DIR)/railcar
+	ruby tools/corpus.rb
+
+census: $(BUILD_DIR)/railcar
+	ruby tools/corpus.rb census
+
 clean:
 	rm -rf $(BUILD_DIR)
 
-.PHONY: all test conformance conformance-update clean
+.PHONY: all test conformance conformance-update corpus census clean

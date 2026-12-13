@@ -70,6 +70,50 @@ Untranslated constructs across 25 cases:
 That is the layer-1 work queue, in frequency order, independent of which cases
 happen to compile. Fix from the top.
 
+**Counts cascade, so read them with care.** A marker is recorded for the
+unhandled node *and* for every unmodelled descendant it falls back over.
+`InterpolatedRegularExpressionNode` drags `EmbeddedStatementsNode` along with it
+even though plain string interpolation is fully supported — fixing the regex
+removes both. When two markers always appear together, the outer one is the
+real gap.
+
+## Corpus: real gems
+
+```bash
+make corpus          # fetch pinned gems + census
+make census          # census only (already fetched)
+ruby tools/corpus.rb census hexapdf
+```
+
+Two tiers, because they answer different questions. **Driver** gems are pure,
+dependency-free, deterministic and string-in/string-out, so they can be
+executed: transpile, compile, run, diff against Ruby. **Census** gems are too
+big or too non-deterministic to execute but still exercise real Ruby, so they
+are only translated to count gaps.
+
+Driver tier: `builder`, `terminal-table`, `mustache`, `kramdown`.
+Census tier: `hexapdf`, `rouge`.
+
+`corpus/` is gitignored and never committed — HexaPDF is AGPL-3.0 and must not
+be vendored, and pinning versions keeps regressions distinguishable from
+upstream drift.
+
+Measured across 652 files in 6 gems, 6 translate cleanly. Driver-tier census
+(81 files, ~550 markers):
+
+```
+T104 ModuleNode            68    T146 UnlessNode            30
+T044 ConstantWriteNode     44    T132 ReturnNode            25
+T125 RegularExpressionNode 39    T122 RangeNode             24
+T114 OrNode                34    T106 MultiWriteNode        23
+T004 AndNode               31    T020 CallOperatorWriteNode 19
+```
+
+Note what this says about the shape of the work: the biggest missing pieces are
+`module`, `CONSTANT = …`, `&&`/`||`, `unless`, `return` and regex literals — not
+exotic corners of the language. Most are a handful of lines each in the
+translator.
+
 ## Adding a case
 
 1. Write `cases/NNN_name.rb` — self-contained, deterministic, prints to stdout.
