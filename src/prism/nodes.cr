@@ -346,6 +346,38 @@ module Prism
     end
   end
 
+  class ClassVariableReadNode < Node
+    property name : String = ""
+  end
+
+  class ClassVariableWriteNode < Node
+    property name : String = ""
+    property value : Node = GenericNode.new(0)
+
+    def children : Array(Node)
+      [value]
+    end
+  end
+
+  class ClassVariableOrWriteNode < Node
+    property name : String = ""
+    property value : Node = GenericNode.new(0)
+
+    def children : Array(Node)
+      [value]
+    end
+  end
+
+  class ClassVariableOperatorWriteNode < Node
+    property name : String = ""
+    property operator : String = ""
+    property value : Node = GenericNode.new(0)
+
+    def children : Array(Node)
+      [value]
+    end
+  end
+
   class ForwardingSuperNode < Node
     property block : Node? = nil
 

@@ -291,6 +291,33 @@ module Prism
         skip_optional_location
         skip_location
         node
+      when 30 # ClassVariableReadNode: constant
+        node = ClassVariableReadNode.new
+        node.name = read_constant
+        node
+      when 32 # ClassVariableWriteNode: constant, location, node, location
+        node = ClassVariableWriteNode.new
+        node.name = read_constant
+        skip_location
+        node.value = read_node
+        skip_location
+        node
+      when 29 # ClassVariableOrWriteNode: constant, location, node, location
+        node = ClassVariableOrWriteNode.new
+        node.name = read_constant
+        skip_location
+        node.value = read_node
+        skip_location
+        node
+      when 28 # ClassVariableOperatorWriteNode: constant, location, constant, location, node, location
+        node = ClassVariableOperatorWriteNode.new
+        node.name = read_constant
+        skip_location
+        node.operator = read_constant
+        skip_location
+        node.value = read_node
+        skip_location
+        node
       when 43 # ConstantTargetNode: constant
         node = ConstantTargetNode.new
         node.name = read_constant

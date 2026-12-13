@@ -291,6 +291,24 @@ module Railcar
         demote_to_class_methods(body)
         locate(body, node)
 
+      when Prism::ClassVariableReadNode
+        locate(Crystal::ClassVar.new(node.name), node)
+
+      when Prism::ClassVariableWriteNode
+        locate(Crystal::Assign.new(
+          locate(Crystal::ClassVar.new(node.name), node),
+          translate(node.value)), node)
+
+      when Prism::ClassVariableOrWriteNode
+        locate(Crystal::OpAssign.new(
+          locate(Crystal::ClassVar.new(node.name), node), "||",
+          translate(node.value)), node)
+
+      when Prism::ClassVariableOperatorWriteNode
+        locate(Crystal::OpAssign.new(
+          locate(Crystal::ClassVar.new(node.name), node), node.operator,
+          translate(node.value)), node)
+
       when Prism::ModuleNode
         body = node.body ? translate(node.body.not_nil!) : Crystal::Nop.new
         locate(Crystal::ModuleDef.new(constant_path_for(node.constant_path), body: body), node)
@@ -381,6 +399,29 @@ module Railcar
       end
     end
 
+    DYNAMIC_DISPATCH = %w[send __send__ public_send]
+    RUNTIME_METAPROGRAMMING = %w[define_method define_singleton_method method_method
+                                 instance_variable_get instance_variable_set
+                                 instance_variables define_method]
+
+    private def metaprogramming_kind(name : String) : String?
+      return "DynamicDispatch" if DYNAMIC_DISPATCH.includes?(name)
+      return "RuntimeMetaprogramming" if RUNTIME_METAPROGRAMMING.includes?(name)
+      nil
+    end
+
+    # The ordinary call translation, without the metaprogramming check.
+    private def translate_plain_call(node : Prism::CallNode) : Crystal::ASTNode
+      receiver = node.receiver ? translate(node.receiver.not_nil!) : nil
+      args = node.arg_nodes.map { |a| translate(a) }
+      block = if prism_block = node.block
+                prism_block.is_a?(Prism::BlockNode) ? translate(prism_block).as(Crystal::Block) : nil
+              else
+                nil
+              end
+      locate(Crystal::Call.new(receiver, node.name, args, block: block), node)
+    end
+
     # Record that a construct could not be translated faithfully.
     private def record_note(type_name : String, node : Prism::Node) : Notes::Note
       loc = location_for(node)
@@ -414,6 +455,16 @@ module Railcar
             end
           end
         end
+      end
+
+      # Runtime metaprogramming has no mechanical translation. Emit the call as
+      # written -- it keeps the shape visible in the output -- and mark it so
+      # the reader knows the file is expected to fail here and why.
+      if (kind = metaprogramming_kind(node.name))
+        note = record_note(kind, node)
+        result = translate_plain_call(node)
+        Notes.tag(result, note)
+        return result
       end
 
       receiver = node.receiver ? translate(node.receiver.not_nil!) : nil
