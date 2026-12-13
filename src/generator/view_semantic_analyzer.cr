@@ -70,7 +70,11 @@ module Railcar
     def analyze : Bool
       return true if @views.empty?
 
+      # Crystal >= 1.22 defines Crystal::VERSION etc. in
+      # #define_crystal_constants rather than #initialize; the prelude's
+      # min-version macro guard fails to expand without it.
       program = Crystal::Program.new
+      program.define_crystal_constants
       compiler = Crystal::Compiler.new
       compiler.no_codegen = true
       program.compiler = compiler

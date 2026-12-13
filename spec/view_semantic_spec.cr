@@ -41,6 +41,7 @@ describe "view semantic analysis (Step 2 POC)" do
 
     ast = Crystal::Parser.parse(source)
     program = Crystal::Program.new
+    program.define_crystal_constants
     compiler = Crystal::Compiler.new
     compiler.no_codegen = true
     program.compiler = compiler
@@ -106,6 +107,7 @@ describe "view semantic analysis (Step 2 POC)" do
 
     ast = Crystal::Parser.parse(source)
     program = Crystal::Program.new
+    program.define_crystal_constants
     compiler = Crystal::Compiler.new
     compiler.no_codegen = true
     program.compiler = compiler

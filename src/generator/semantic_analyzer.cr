@@ -85,6 +85,7 @@ module Railcar
       nodes.concat(call_sites)
 
       @program = prog = Crystal::Program.new
+      prog.define_crystal_constants
       # Assign a compiler so stdlib codegen stubs are available
       compiler = Crystal::Compiler.new
       compiler.no_codegen = true
@@ -104,6 +105,7 @@ module Railcar
         ] of Crystal::ASTNode
         model_nodes << stubs
         prog2 = Crystal::Program.new
+        prog2.define_crystal_constants
         prog2.compiler = compiler
         normalized2 = prog2.normalize(Crystal::Expressions.new(model_nodes))
         @typed_ast = prog2.semantic(normalized2)

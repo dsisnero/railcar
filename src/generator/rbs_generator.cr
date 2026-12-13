@@ -356,6 +356,7 @@ module Railcar
       end
 
       program = Crystal::Program.new
+      program.define_crystal_constants
       full_ast = Crystal::Expressions.new([
         Crystal::Require.new("prelude"),
         stub_ast,
@@ -399,6 +400,7 @@ module Railcar
       )
 
       program = Crystal::Program.new
+      program.define_crystal_constants
       full_ast = Crystal::Expressions.new([
         Crystal::Require.new("prelude"),
         stub_ast,

@@ -73,6 +73,7 @@ describe "Crystal semantic analysis - type inference" do
     stub_ast = Crystal::Parser.parse(stub_source)
 
     program = Crystal::Program.new
+    program.define_crystal_constants
 
     # Top-level assignments to capture inferred types
     assign_x = Crystal::Assign.new(

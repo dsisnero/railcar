@@ -26,7 +26,6 @@ require "../filters/rails_helpers"
 require "../filters/link_to_path_helper"
 require "../filters/button_to_path_helper"
 require "../filters/render_to_partial"
-require "../filters/form_to_html"
 require "../filters/turbo_stream_connect"
 require "../filters/view_cleanup"
 require "../filters/buf_to_interpolation"
@@ -36,9 +35,6 @@ require "../filters/respond_to_html"
 require "../filters/params_expect"
 require "../filters/strong_params"
 require "../filters/redirect_to_response"
-require "../filters/python_constructor"
-require "../filters/python_view"
-require "../filters/typescript_view"
 
 # Filter registry. Only filters that can be constructed without configuration
 # are registered here — filters that need controller/model names, view helper
@@ -49,7 +45,6 @@ FILTERS = {
   "LinkToPathHelper"     => ->{ Railcar::LinkToPathHelper.new.as(Crystal::Transformer) },
   "ButtonToPathHelper"   => ->{ Railcar::ButtonToPathHelper.new.as(Crystal::Transformer) },
   "RenderToPartial"      => ->{ Railcar::RenderToPartial.new.as(Crystal::Transformer) },
-  "FormToHTML"           => ->{ Railcar::FormToHTML.new.as(Crystal::Transformer) },
   "TurboStreamConnect"   => ->{ Railcar::TurboStreamConnect.new.as(Crystal::Transformer) },
   "ViewCleanup"          => ->{ Railcar::ViewCleanup.new.as(Crystal::Transformer) },
   "BufToInterpolation"   => ->{ Railcar::BufToInterpolation.new.as(Crystal::Transformer) },
@@ -58,9 +53,6 @@ FILTERS = {
   "RespondToHTML"        => ->{ Railcar::RespondToHTML.new.as(Crystal::Transformer) },
   "ParamsExpect"         => ->{ Railcar::ParamsExpect.new.as(Crystal::Transformer) },
   "StrongParams"         => ->{ Railcar::StrongParams.new.as(Crystal::Transformer) },
-  "PythonConstructor"    => ->{ Railcar::PythonConstructor.new.as(Crystal::Transformer) },
-  "PythonView"           => ->{ Railcar::PythonView.new([] of String).as(Crystal::Transformer) },
-  "TypeScriptView"       => ->{ Railcar::TypeScriptView.new.as(Crystal::Transformer) },
 } of String => Proc(Crystal::Transformer)
 
 module RailcarAst
@@ -258,6 +250,7 @@ module RailcarAst
   # external types will fail.
   private def self.run_semantic(ast : Crystal::ASTNode) : Crystal::ASTNode
     program = Crystal::Program.new
+    program.define_crystal_constants
     compiler = Crystal::Compiler.new
     compiler.no_codegen = true
     program.compiler = compiler
