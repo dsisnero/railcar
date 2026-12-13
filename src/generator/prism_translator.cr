@@ -299,9 +299,9 @@ module Railcar
         new_name = node.new_name.as?(Prism::SymbolNode)
         old_name = node.old_name.as?(Prism::SymbolNode)
         if new_name && old_name
-          rest = Crystal::Arg.new("__alias_args")
+          rest = Crystal::Arg.new("args")
           forward = Crystal::Call.new(nil, old_name.value, [
-            Crystal::Splat.new(Crystal::Var.new("__alias_args")).as(Crystal::ASTNode),
+            Crystal::Splat.new(Crystal::Var.new("args")).as(Crystal::ASTNode),
           ])
           locate(Crystal::Def.new(new_name.value, [rest], body: forward, splat_index: 0), node)
         else
@@ -519,13 +519,18 @@ module Railcar
                 nil
               end
 
-      locate(Crystal::Call.new(
+      call = Crystal::Call.new(
         receiver,
         node.name,
         positional,
         block: block,
         named_args: named.empty? ? nil : named
-      ), node)
+      )
+      # Crystal's printer forces parentheses whenever a call has arguments
+      # (to_s.cr: has_parentheses? || !args.empty?), so `puts(x)` is what this
+      # AST renders as. Writing our own printer is the only way to change that;
+      # the parens are valid, formatter-stable Crystal, so they stay.
+      locate(call, node)
     end
 
     # Check if the last argument is a keyword hash (common Rails pattern)

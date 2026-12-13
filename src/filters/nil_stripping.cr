@@ -26,6 +26,7 @@
 # becoming always-true.
 
 require "compiler/crystal/syntax"
+require "../generator/translation_notes"
 
 module Railcar
   class NilStripping < Crystal::Transformer
@@ -104,7 +105,13 @@ module Railcar
 
         if (obj = node.obj) && obj.is_a?(Crystal::InstanceVar) &&
            @nullable.includes?(obj.as(Crystal::InstanceVar).name)
-          node.obj = Crystal::Call.new(obj.as(Crystal::InstanceVar), "not_nil!")
+          wrapper = Crystal::Call.new(obj.as(Crystal::InstanceVar), "not_nil!")
+          loc = obj.location
+          file = loc.try(&.filename).try(&.to_s) || ""
+          note = Notes.record("NilStripped", file,
+            loc.try(&.line_number) || 0, loc.try(&.column_number) || 0)
+          Notes.tag(wrapper, note)
+          node.obj = wrapper
         end
 
         node
