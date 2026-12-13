@@ -38,17 +38,34 @@ RAILCAR = File.join(ROOT, "build", "railcar")
 
 # Pinned: a corpus that drifts makes regressions indistinguishable from
 # upstream changes.
+#
+# `repo`/`ref` matter for driver gems: the published .gem excludes the test
+# suite, and the test suite is what produces runtime type observations. Cloning
+# the repo at a tag is the normal porting flow, so it is the default here.
 GEMS = [
   # --- driver tier: executable, oracle-able ---
-  { name: "builder",        version: "3.3.0",  tier: :driver },
-  { name: "terminal-table", version: "4.1.0",  tier: :driver },
-  { name: "mustache",       version: "1.1.3",  tier: :driver },
-  { name: "kramdown",       version: "2.6.1",  tier: :driver },
+  { name: "builder",        version: "3.3.0",  tier: :driver,
+    repo: "https://github.com/jimweirich/builder.git",     ref: "v3.3.0" },
+  { name: "terminal-table", version: "4.1.0",  tier: :driver,
+    repo: "https://github.com/tj/terminal-table.git",      ref: "v4.1.0" },
+  { name: "mustache",       version: "1.1.3",  tier: :driver,
+    repo: "https://github.com/mustache/mustache.git",      ref: "v1.1.3" },
+  { name: "kramdown",       version: "2.6.1",  tier: :driver,
+    repo: "https://github.com/gettalong/kramdown.git",     ref: "2.6.1" },
 
   # --- census tier: translate only ---
-  { name: "hexapdf",        version: "1.12.1", tier: :census, license: "AGPL-3.0" },
-  { name: "rouge",          version: "5.1.0",  tier: :census },
+  { name: "hexapdf",        version: "1.12.1", tier: :census, license: "AGPL-3.0",
+    repo: "https://github.com/gettalong/hexapdf.git",      ref: "v1.12.1" },
+  { name: "rouge",          version: "5.1.0",  tier: :census,
+    repo: "https://github.com/rouge-ruby/rouge.git",       ref: "v5.1.0" },
 ]
+
+# Clones live beside the unpacked gems so both can coexist.
+def gem_dir(gem)
+  clone = File.join(CORPUS, "#{gem[:name]}-git")
+  return clone if Dir.exist?(clone)
+  File.join(CORPUS, "#{gem[:name]}-#{gem[:version]}")
+end
 
 def run(*cmd, chdir: ROOT)
   out, status = Open3.capture2e(*cmd, chdir: chdir)
@@ -56,10 +73,21 @@ def run(*cmd, chdir: ROOT)
 end
 
 def fetch(gem)
-  dir = File.join(CORPUS, "#{gem[:name]}-#{gem[:version]}")
+  dir = gem_dir(gem)
   return dir if Dir.exist?(dir)
 
   FileUtils.mkdir_p(CORPUS)
+
+  if repo = gem[:repo]
+    clone = File.join(CORPUS, "#{gem[:name]}-git")
+    args = ["git", "clone", "--depth", "1"]
+    args += ["--branch", gem[:ref]] if gem[:ref]
+    args += [repo, clone]
+    out, ok = run(*args)
+    abort "clone #{gem[:name]} failed:\n#{out}" unless ok
+    return clone
+  end
+
   out, ok = run("gem", "fetch", gem[:name], "--version", gem[:version], chdir: CORPUS)
   abort "fetch #{gem[:name]} failed:\n#{out}" unless ok
 
@@ -134,7 +162,9 @@ def project(gem, dir)
   parts = []
   notes = 0
   topsort(rel, deps).each do |r|
-    stdout, stderr, status = Open3.capture3(RAILCAR, "--emit", File.join(lib, r))
+    emit_args = [RAILCAR, "--emit", File.join(lib, r)]
+    emit_args += ["--observations", OBSERVATIONS] if OBSERVATIONS
+    stdout, stderr, status = Open3.capture3(*emit_args)
     next unless status.success?
     notes += stderr.scan(/^  T\d{3}/).size
     parts << stdout.lines.reject { |l| l.strip.start_with?("require") }.join
@@ -155,7 +185,11 @@ def project(gem, dir)
 end
 
 command = ARGV[0] || "all"
-only    = ARGV[1]
+only    = ARGV[1]&.start_with?("--") ? nil : ARGV[1]
+OBSERVATIONS = begin
+  idx = ARGV.index("--observations")
+  idx ? ARGV[idx + 1] : nil
+end
 
 abort "build/railcar not found — run `make` first" unless File.executable?(RAILCAR)
 
@@ -166,8 +200,7 @@ selected.each { |g| fetch(g) } if %w[fetch all].include?(command)
 
 if command == "run"
   selected.each do |g|
-    dir = File.join(CORPUS, "#{g[:name]}-#{g[:version]}")
-    r = project(g, dir)
+    r = project(g, gem_dir(g))
     puts format("%-16s %3d files  %s", r[:gem][:name], r[:files], r[:status])
     puts "  #{r[:error]}" if r[:error]
     puts "  (full log: build/corpus/#{g[:name]}/)" if r[:log] && !r[:error].nil?
@@ -176,7 +209,7 @@ if command == "run"
 end
 
 if %w[census all].include?(command)
-  results = selected.map { |g| census(g, File.join(CORPUS, "#{g[:name]}-#{g[:version]}")) }.compact
+  results = selected.map { |g| census(g, gem_dir(g)) }.compact
 
   puts format("%-16s %6s %8s %8s  %s", "gem", "files", "clean", "markers", "tier")
   results.each do |r|

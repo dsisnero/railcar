@@ -56,7 +56,11 @@ abort "no --driver given" unless OPTIONS[:driver]
 abort "driver not found: #{OPTIONS[:driver]}" unless File.exist?(OPTIONS[:driver])
 
 # Describe a value as a type: a class name, plus the shape of any container.
-def describe(value, depth)
+#
+# Named observe_type, not describe, on purpose: this script runs *inside* the
+# test framework it is instrumenting, and RSpec installs a top-level `describe`
+# that silently shadowed the original version of this helper.
+def observe_type(value, depth)
   return nil if value.nil?
 
   case value
@@ -64,14 +68,14 @@ def describe(value, depth)
     return "Hash" if depth <= 0 || value.empty?
     {
       "class"  => "Hash",
-      "keys"   => value.keys.map { |k| describe(k, depth - 1) }.compact.uniq.sort_by(&:to_s),
-      "values" => value.values.map { |v| describe(v, depth - 1) }.compact.uniq.sort_by(&:to_s),
+      "keys"   => value.keys.map { |k| observe_type(k, depth - 1) }.compact.uniq.sort_by(&:to_s),
+      "values" => value.values.map { |v| observe_type(v, depth - 1) }.compact.uniq.sort_by(&:to_s),
     }
   when Array
     return "Array" if depth <= 0 || value.empty?
     {
       "class"    => "Array",
-      "elements" => value.map { |v| describe(v, depth - 1) }.compact.uniq.sort_by(&:to_s),
+      "elements" => value.map { |v| observe_type(v, depth - 1) }.compact.uniq.sort_by(&:to_s),
     }
   else
     value.class.name
@@ -79,26 +83,22 @@ def describe(value, depth)
 end
 
 # Merge two descriptions so repeated observations become a union.
-def merge(a, b)
-  return b if a.nil?
-  return a if b.nil?
-  return a if a == b
+# Flatten a descriptor to a list. `Array(hash)` would turn the hash into
+# key/value pairs, so never use it here.
+def type_list(type)
+  return [] if type.nil?
+  type.is_a?(Array) ? type : [type]
+end
 
-  if a.is_a?(Hash) && b.is_a?(Hash) && a["class"] == b["class"]
-    case a["class"]
-    when "Hash"
-      { "class" => "Hash",
-        "keys" => (Array(a["keys"]) | Array(b["keys"])).sort_by(&:to_s),
-        "values" => (Array(a["values"]) | Array(b["values"])).sort_by(&:to_s) }
-    when "Array"
-      { "class" => "Array",
-        "elements" => (Array(a["elements"]) | Array(b["elements"])).sort_by(&:to_s) }
-    else
-      [a, b]
-    end
-  else
-    [a, b]
-  end
+# Merge two observations into a flat union. Unions must never nest: merging
+# [A, B] with [C, D] has to yield [A, B, C, D], not [[A, B], [C, D]], or the
+# output becomes an arbitrarily deep tree instead of a type.
+def union_types(a, b)
+  seen = {}
+  (type_list(a) + type_list(b)).each { |t| seen[t.to_s] = t }
+  values = seen.values
+  return nil if values.empty?
+  values.size == 1 ? values.first : values
 end
 
 # {class => {method => {param => [type, count]}}}
@@ -124,7 +124,7 @@ trace = TracePoint.new(:call) do |tp|
     end
 
     slot = observed[name][tp.method_id.to_s][param.to_s]
-    slot[:type] = merge(slot[:type], describe(value, OPTIONS[:depth]))
+    slot[:type] = union_types(slot[:type], observe_type(value, OPTIONS[:depth]))
     slot[:count] += 1
   end
 end
@@ -144,7 +144,7 @@ result = observed.each_with_object({}) do |(klass, methods), acc|
   end
 end
 
-output = JSON.pretty_generate(result)
+output = JSON.pretty_generate(result, max_nesting: false)
 if path = OPTIONS[:out]
   File.write(path, output)
   warn "observed #{result.size} classes -> #{path}"

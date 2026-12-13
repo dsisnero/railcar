@@ -1,0 +1,157 @@
+# Loads runtime type observations and turns them into Crystal type annotations.
+#
+# Ruby parameters carry no types, so a signature like `def initialize(options)`
+# is unportable until something says what `options` is. Static inference cannot
+# answer that: the type only exists at the call sites. The answer comes from
+# running the code and recording what each parameter actually received, which is
+# what tools/observe.rb produces:
+#
+#   { "Terminal::Table": { "initialize": { "options": {
+#       "type": { "class": "Hash", "keys": ["Symbol"], "values": ["String"] },
+#       "observations": 12 } } } }
+#
+# This maps that onto Crystal type expressions. Two rules matter:
+#
+#   - A union is the honest answer for a parameter that received several types,
+#     and Crystal expresses unions natively.
+#   - A bare "Hash" or "Array" means the observer bottomed out at its depth
+#     limit. It cannot be written in Crystal at all, so it is dropped rather
+#     than guessed; if nothing is left, the parameter stays untyped.
+
+require "json"
+
+module Railcar
+  class ObservationTypes
+    # {"Class#method" => {"param" => "Crystal type expression"}}
+    getter types : Hash(String, Hash(String, String))
+
+    def self.load(path : String) : ObservationTypes
+      new(JSON.parse(File.read(path)))
+    end
+
+    def initialize(@raw : JSON::Any)
+      @types = {} of String => Hash(String, String)
+
+      @raw.as_h.each do |class_name, methods|
+        methods.as_h.each do |method_name, params|
+          converted = {} of String => String
+          params.as_h.each do |param_name, info|
+            next unless info.as_h.has_key?("type")
+            if type = self.class.crystal_type(info.as_h["type"])
+              converted[param_name] = type
+            end
+          end
+          next if converted.empty?
+          @types["#{class_name}##{method_name}"] = converted
+        end
+      end
+    end
+
+    def [](class_name : String, method_name : String) : Hash(String, String)?
+      @types["#{class_name}##{method_name}"]?
+    end
+
+    def empty? : Bool
+      @types.empty?
+    end
+
+    # Convert one observation descriptor into a Crystal type expression, or nil
+    # when it has no Crystal equivalent.
+    def self.crystal_type(node : JSON::Any) : String?
+      if text = node.as_s?
+        return scalar_type(text)
+      end
+
+      if items = node.as_a?
+        return container_union(items)
+      end
+
+      if hash = node.as_h?
+        case hash["class"]?.try(&.as_s?)
+        when "Hash"
+          keys = hash["keys"]?.try(&.as_a?) || ([] of JSON::Any)
+          values = hash["values"]?.try(&.as_a?) || ([] of JSON::Any)
+          key_type = union(keys.compact_map { |k| crystal_type(k) })
+          value_type = union(values.compact_map { |v| crystal_type(v) })
+          return (key_type && value_type) ? "Hash(#{key_type}, #{value_type})" : nil
+        when "Array"
+          return nil unless elements = hash["elements"]?.try(&.as_a?)
+          inner = union(elements.compact_map { |e| crystal_type(e) })
+          return inner ? "Array(#{inner})" : nil
+        else
+          return nil
+        end
+      end
+
+      nil
+    end
+
+    # A parameter observed receiving several Hashes should become one
+    # Hash(Symbol, Int32 | String), not Hash(Symbol, Int32) | Hash(Symbol, String).
+    # Both are true, but only the first is usable: the union inside the type
+    # arguments captures "these are the values it holds".
+    private def self.container_union(items : Array(JSON::Any)) : String?
+      hashes = items.select { |i| i.as_h?.try { |h| h["class"]?.try(&.as_s?) == "Hash" } }
+      arrays = items.select { |i| i.as_h?.try { |h| h["class"]?.try(&.as_s?) == "Array" } }
+      others = items - hashes - arrays
+
+      parts = [] of String
+
+      unless hashes.empty?
+        keys = [] of String
+        values = [] of String
+        hashes.each do |h|
+          hash = h.as_h
+          (hash["keys"]?.try(&.as_a?) || ([] of JSON::Any)).each do |k|
+            crystal_type(k).try { |t| keys << t }
+          end
+          (hash["values"]?.try(&.as_a?) || ([] of JSON::Any)).each do |v|
+            crystal_type(v).try { |t| values << t }
+          end
+        end
+        key_type = union(keys)
+        value_type = union(values)
+        parts << "Hash(#{key_type}, #{value_type})" if key_type && value_type
+      end
+
+      unless arrays.empty?
+        elements = [] of String
+        arrays.each do |a|
+          (a.as_h["elements"]?.try(&.as_a?) || ([] of JSON::Any)).each do |e|
+            crystal_type(e).try { |t| elements << t }
+          end
+        end
+        inner = union(elements)
+        parts << "Array(#{inner})" if inner
+      end
+
+      others.each { |o| crystal_type(o).try { |t| parts << t } }
+
+      union(parts)
+    end
+
+    private def self.union(types : Array(String)) : String?
+      unique = types.uniq
+      return nil if unique.empty?
+      unique.size == 1 ? unique.first : unique.join(" | ")
+    end
+
+    # Ruby class names that have a fixed Crystal spelling.
+    SCALARS = {
+      "String"      => "String",
+      "Symbol"      => "Symbol",
+      "Integer"     => "Int32",
+      "Float"       => "Float64",
+      "TrueClass"   => "Bool",
+      "FalseClass"  => "Bool",
+      "NilClass"    => "Nil",
+    }
+
+    private def self.scalar_type(name : String) : String?
+      return SCALARS[name]? if SCALARS.has_key?(name)
+      # Depth-limited containers have no Crystal spelling; drop them.
+      return nil if name == "Hash" || name == "Array"
+      name
+    end
+  end
+end

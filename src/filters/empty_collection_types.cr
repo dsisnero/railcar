@@ -56,10 +56,20 @@ module Railcar
       when Crystal::Def
         previous = @scope
         @scope = node.object_id
+        seed_parameters(node)
         collect(node.body)
         @scope = previous
+      when Crystal::MultiAssign
+        # `@value, options = options, {}` -- correlate targets with values so an
+        # empty literal still gets an assignment context.
+        node.targets.each_with_index do |target, index|
+          value = node.values[index]?
+          record_pending(target, value) if value
+        end
+        node.values.each { |v| collect(v) }
       when Crystal::Assign
         record_pending(node.target, node.value)
+        note_local_type(node.target, node.value)
         collect(node.value)
       when Crystal::OpAssign
         record_append(node.target, node.value)
@@ -90,6 +100,27 @@ module Railcar
         collect(node.exp)
       when Crystal::Yield
         node.exps.each { |e| collect(e) }
+      end
+    end
+
+    # Follow local type propagation: `cell = Cell.new(...)` means a later
+    # `@cells << cell` has a known element type.
+    private def note_local_type(target : Crystal::ASTNode, value : Crystal::ASTNode) : Nil
+      return unless target.is_a?(Crystal::Var)
+      return if empty_collection?(value)
+      if type = infer_type(value)
+        @evidence[{@scope, target.as(Crystal::Var).name}] ||= type
+      end
+    end
+
+    # A parameter annotated from runtime observations is excellent evidence for
+    # the collections it is later assigned to.
+    private def seed_parameters(node : Crystal::Def) : Nil
+      node.args.each do |arg|
+        next if arg.name.empty?
+        restriction = arg.restriction
+        next unless restriction
+        @evidence[{@scope, arg.name}] = restriction.to_s
       end
     end
 
@@ -227,12 +258,19 @@ module Railcar
           next
         end
 
+        # Evidence inherited from a parameter annotation is a whole container
+        # type, possibly nilable. The literal itself is never nil, so drop Nil
+        # before deciding how to annotate it.
+        base = type.ends_with?(" | Nil") ? type.byte_slice(0, type.bytesize - 6) : type
+
         case literal = pending.literal
         when Crystal::ArrayLiteral
-          literal.of = type_node(type)
+          element = base.starts_with?("Array(") && base.ends_with?(")") ?
+            base.byte_slice(6, base.bytesize - 7) : base
+          literal.of = type_node(element)
         when Crystal::HashLiteral
-          if type.starts_with?("Hash(") && type.ends_with?(")")
-            inner = type.byte_slice(5, type.bytesize - 6)
+          if base.starts_with?("Hash(") && base.ends_with?(")")
+            inner = base.byte_slice(5, base.bytesize - 6)
             key, _sep, value = inner.partition(", ")
             literal.of = Crystal::HashLiteral::Entry.new(type_node(key), type_node(value))
           end

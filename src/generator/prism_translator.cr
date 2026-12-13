@@ -352,6 +352,21 @@ module Railcar
         end
       end
 
+      # `include`/`extend` are keywords in Crystal but ordinary calls in Ruby.
+      # Emitting them as calls produces `include(Foo)`, which does not parse.
+      if node.receiver.nil? && node.block.nil?
+        if node.name.in?("include", "extend")
+          args = node.arg_nodes
+          if args.size == 1 && args[0].is_a?(Prism::Node)
+            path = constant_path_for(args[0])
+            case node.name
+            when "include" then return locate(Crystal::Include.new(path), node)
+            when "extend"  then return locate(Crystal::Extend.new(path), node)
+            end
+          end
+        end
+      end
+
       receiver = node.receiver ? translate(node.receiver.not_nil!) : nil
       args = node.arg_nodes.map { |a| translate(a) }
 

@@ -4,6 +4,8 @@ require "./generator/source_parser"
 require "./generator/prism_translator"
 require "./filters/ruby_methods"
 require "./filters/empty_collection_types"
+require "./filters/apply_observations"
+require "./generator/observation_types"
 require "./generator/comment_emitter"
 require "compiler/crystal/formatter"
 
@@ -23,6 +25,18 @@ end
 # is always produced, and every approximation is marked inline with a
 # TODO(railcar ...) comment. This is the entry point the conformance harness
 # uses, and the most direct way to see what the transpiler does with a file.
+# Runtime type observations (see tools/observe.rb). Optional: without them,
+# untyped parameters stay untyped.
+observations_path = begin
+  index = ARGV.index("--observations")
+  if index
+    value = ARGV[index + 1]?
+    ARGV.delete_at(index + 1)
+    ARGV.delete_at(index)
+    value
+  end
+end
+
 if idx = ARGV.index("--emit")
   path = ARGV[idx + 1]?
   unless path && File.exists?(path)
@@ -37,7 +51,11 @@ if idx = ARGV.index("--emit")
     ast = Railcar::PrismTranslator.translate(source, path)
     # Crystal-target Ruby compatibility renames (e.g. .length -> .size).
     ast = ast.transform(Railcar::RubyMethods.new)
-    # Ruby's collections are untyped; Crystal needs an element type.
+    # Observed parameter types, before literal inference so the annotations can
+    # feed it. Then Ruby's untyped collections get their element type.
+    if path = observations_path
+      ast = ast.transform(Railcar::ApplyObservations.new(Railcar::ObservationTypes.load(path)))
+    end
     ast = Railcar::EmptyCollectionTypes.apply(ast)
     Railcar::Comments.emit(ast)
   rescue ex
