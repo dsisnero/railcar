@@ -29,9 +29,19 @@ module Railcar
   class ArgumentCasts < Crystal::Transformer
     @signatures = {} of String => Array(String?)
     @ambiguous = Set(String).new
+    # alias name => target method name, from generated forwarding definitions.
+    @aliases = {} of String => String
 
     def transform(node : Crystal::Expressions) : Crystal::ASTNode
       gather(node)
+      # Resolve aliases after the whole tree is scanned, since the target may be
+      # defined after the alias. `alias << add_row` must carry add_row's
+      # signature, or calls to `<<` look unconstrained and never get a cast.
+      @aliases.each do |name, target|
+        next unless signature = @signatures[target]?
+        next if @signatures[name]? == signature
+        @signatures[name] = signature
+      end
       node.expressions = node.expressions.map { |e| e.transform(self).as(Crystal::ASTNode) }
       node
     end
@@ -63,6 +73,20 @@ module Railcar
       node
     end
 
+    # The method a forwarding definition delegates to.
+    private def forwarded_target(node : Crystal::ASTNode) : String?
+      case node
+      when Crystal::Call
+        body = node.as(Crystal::Call)
+        return body.name if body.obj.nil? && body.args.size == 1 &&
+                            body.args[0].is_a?(Crystal::Splat)
+      when Crystal::Expressions
+        expressions = node.as(Crystal::Expressions).expressions
+        return forwarded_target(expressions.last) unless expressions.empty?
+      end
+      nil
+    end
+
     # name => positional parameter restrictions, from definitions in this program.
     private def gather(node : Crystal::ASTNode?) : Nil
       return unless node
@@ -73,6 +97,9 @@ module Railcar
         # no real signature; counting them would make the target ambiguous and
         # disable casting for the method that needs it.
         if node.args.size == 1 && node.args[0].name == "__alias_args"
+          if target = forwarded_target(node.body)
+            @aliases[node.name] = target
+          end
           gather(node.body)
           return
         end
