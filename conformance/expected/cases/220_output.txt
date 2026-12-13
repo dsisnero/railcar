@@ -1,0 +1,17 @@
+no newline
+
+one
+two
+"inspect form"
+42
+:sym
+[1, [2]]
+[1, 2]
+via stdout
+via print
+via STDOUT
+nil
+1
+12
+line1
+line2

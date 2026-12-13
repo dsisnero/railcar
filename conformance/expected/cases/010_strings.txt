@@ -1,0 +1,26 @@
+Crystal Transpiler
+CRYSTAL TRANSPILER
+crystal transpiler
+18
+hello ruby
+hell0 w0rld
+a-b-c
+a|b|c
+true
+true
+true
+2
+****hi****
+hi....|
+....hi|
+ababab
+racecar
+3
+43
+7.0
+42!
+symbol
+:symbol
+Hello World
+one two
+abc has 3 chars

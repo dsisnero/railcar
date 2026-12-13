@@ -1,0 +1,15 @@
+value 10
+ensure ran
+argument: too small
+ensure ran
+detailed: boom (42)
+ensure ran
+no exception
+else ran
+ensure after else
+succeeded on attempt 2
+fine
+ArgumentError
+needs ok
+true
+div

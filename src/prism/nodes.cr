@@ -1,42 +1,165 @@
 # Prism AST node types — Crystal representations.
-# Only the node types needed for Rails model/migration extraction are
-# fully represented. Unknown nodes are captured as GenericNode with
-# their type ID, so the tree is always complete.
+# Only a subset of the 151 node types are modelled as their own classes
+# (the ones the translator handles). Everything else is captured as a
+# GenericNode carrying its type_id, so the tree is always complete and the
+# translator can report precisely which construct it degraded.
 
 module Prism
-  # Node type IDs from prism/ast.h (1-indexed, matching config.yml order)
+  # Prism node type IDs, complete as of prism 1.8.2 (include/prism/ast.h,
+  # enum pm_node_type). Keeping the full table means GenericNode can report
+  # which construct it failed to translate instead of an opaque number.
   enum NodeType : UInt8
-    ArgumentsNode    =   5
-    ArrayNode        =   6
-    AssocNode        =   8
-    BlockNode        =  14
-    CallNode         =  19
-    ClassNode        =  26
-    ConstantPathNode =  37
-    ConstantReadNode =  42
-    FalseNode        =  51
-    DefNode                    =  45
-    ElseNode                   =  47
-    EmbeddedStatementsNode     =  48
-    HashNode                   =  65
-    InterpolatedStringNode     =  85
-    IfNode                  =  67
-    InstanceVariableReadNode =  79
-    InstanceVariableWriteNode = 81
-    IntegerNode             =  82
-    KeywordHashNode         =  90
-    LambdaNode                     =  92
-    LocalVariableOperatorWriteNode =  94
-    LocalVariableReadNode          =  96
-    LocalVariableWriteNode         =  98
-    NilNode                 = 108
-    ParenthesesNode         = 116
-    ProgramNode             = 121
-    SelfNode                = 133
-    StatementsNode   = 140
-    StringNode       = 141
-    SymbolNode       = 143
-    TrueNode         = 144
+    AliasGlobalVariableNode           =   1
+    AliasMethodNode                   =   2
+    AlternationPatternNode            =   3
+    AndNode                           =   4
+    ArgumentsNode                     =   5
+    ArrayNode                         =   6
+    ArrayPatternNode                  =   7
+    AssocNode                         =   8
+    AssocSplatNode                    =   9
+    BackReferenceReadNode             =  10
+    BeginNode                         =  11
+    BlockArgumentNode                 =  12
+    BlockLocalVariableNode            =  13
+    BlockNode                         =  14
+    BlockParameterNode                =  15
+    BlockParametersNode               =  16
+    BreakNode                         =  17
+    CallAndWriteNode                  =  18
+    CallNode                          =  19
+    CallOperatorWriteNode             =  20
+    CallOrWriteNode                   =  21
+    CallTargetNode                    =  22
+    CapturePatternNode                =  23
+    CaseMatchNode                     =  24
+    CaseNode                          =  25
+    ClassNode                         =  26
+    ClassVariableAndWriteNode         =  27
+    ClassVariableOperatorWriteNode    =  28
+    ClassVariableOrWriteNode          =  29
+    ClassVariableReadNode             =  30
+    ClassVariableTargetNode           =  31
+    ClassVariableWriteNode            =  32
+    ConstantAndWriteNode              =  33
+    ConstantOperatorWriteNode         =  34
+    ConstantOrWriteNode               =  35
+    ConstantPathAndWriteNode          =  36
+    ConstantPathNode                  =  37
+    ConstantPathOperatorWriteNode     =  38
+    ConstantPathOrWriteNode           =  39
+    ConstantPathTargetNode            =  40
+    ConstantPathWriteNode             =  41
+    ConstantReadNode                  =  42
+    ConstantTargetNode                =  43
+    ConstantWriteNode                 =  44
+    DefNode                           =  45
+    DefinedNode                       =  46
+    ElseNode                          =  47
+    EmbeddedStatementsNode            =  48
+    EmbeddedVariableNode              =  49
+    EnsureNode                        =  50
+    FalseNode                         =  51
+    FindPatternNode                   =  52
+    FlipFlopNode                      =  53
+    FloatNode                         =  54
+    ForNode                           =  55
+    ForwardingArgumentsNode           =  56
+    ForwardingParameterNode           =  57
+    ForwardingSuperNode               =  58
+    GlobalVariableAndWriteNode        =  59
+    GlobalVariableOperatorWriteNode   =  60
+    GlobalVariableOrWriteNode         =  61
+    GlobalVariableReadNode            =  62
+    GlobalVariableTargetNode          =  63
+    GlobalVariableWriteNode           =  64
+    HashNode                          =  65
+    HashPatternNode                   =  66
+    IfNode                            =  67
+    ImaginaryNode                     =  68
+    ImplicitNode                      =  69
+    ImplicitRestNode                  =  70
+    InNode                            =  71
+    IndexAndWriteNode                 =  72
+    IndexOperatorWriteNode            =  73
+    IndexOrWriteNode                  =  74
+    IndexTargetNode                   =  75
+    InstanceVariableAndWriteNode      =  76
+    InstanceVariableOperatorWriteNode =  77
+    InstanceVariableOrWriteNode       =  78
+    InstanceVariableReadNode          =  79
+    InstanceVariableTargetNode        =  80
+    InstanceVariableWriteNode         =  81
+    IntegerNode                       =  82
+    InterpolatedMatchLastLineNode     =  83
+    InterpolatedRegularExpressionNode =  84
+    InterpolatedStringNode            =  85
+    InterpolatedSymbolNode            =  86
+    InterpolatedXStringNode           =  87
+    ItLocalVariableReadNode           =  88
+    ItParametersNode                  =  89
+    KeywordHashNode                   =  90
+    KeywordRestParameterNode          =  91
+    LambdaNode                        =  92
+    LocalVariableAndWriteNode         =  93
+    LocalVariableOperatorWriteNode    =  94
+    LocalVariableOrWriteNode          =  95
+    LocalVariableReadNode             =  96
+    LocalVariableTargetNode           =  97
+    LocalVariableWriteNode            =  98
+    MatchLastLineNode                 =  99
+    MatchPredicateNode                = 100
+    MatchRequiredNode                 = 101
+    MatchWriteNode                    = 102
+    MissingNode                       = 103
+    ModuleNode                        = 104
+    MultiTargetNode                   = 105
+    MultiWriteNode                    = 106
+    NextNode                          = 107
+    NilNode                           = 108
+    NoKeywordsParameterNode           = 109
+    NumberedParametersNode            = 110
+    NumberedReferenceReadNode         = 111
+    OptionalKeywordParameterNode      = 112
+    OptionalParameterNode             = 113
+    OrNode                            = 114
+    ParametersNode                    = 115
+    ParenthesesNode                   = 116
+    PinnedExpressionNode              = 117
+    PinnedVariableNode                = 118
+    PostExecutionNode                 = 119
+    PreExecutionNode                  = 120
+    ProgramNode                       = 121
+    RangeNode                         = 122
+    RationalNode                      = 123
+    RedoNode                          = 124
+    RegularExpressionNode             = 125
+    RequiredKeywordParameterNode      = 126
+    RequiredParameterNode             = 127
+    RescueModifierNode                = 128
+    RescueNode                        = 129
+    RestParameterNode                 = 130
+    RetryNode                         = 131
+    ReturnNode                        = 132
+    SelfNode                          = 133
+    ShareableConstantNode             = 134
+    SingletonClassNode                = 135
+    SourceEncodingNode                = 136
+    SourceFileNode                    = 137
+    SourceLineNode                    = 138
+    SplatNode                         = 139
+    StatementsNode                    = 140
+    StringNode                        = 141
+    SuperNode                         = 142
+    SymbolNode                        = 143
+    TrueNode                          = 144
+    UndefNode                         = 145
+    UnlessNode                        = 146
+    UntilNode                         = 147
+    WhenNode                          = 148
+    WhileNode                         = 149
+    XStringNode                       = 150
+    YieldNode                         = 151
   end
 
   # Base AST node
@@ -165,6 +288,10 @@ module Prism
 
   class IntegerNode < Node
     property value : Int64 = 0
+  end
+
+  class FloatNode < Node
+    property value : Float64 = 0.0
   end
 
   class ArrayNode < Node

@@ -1,0 +1,29 @@
+Thing
+Thing
+true
+true
+true
+false
+true
+false
+true
+tapped 5 5
+6
+5
+false
+true
+true
+1
+{a: 1, b: 2}
+["01", "12", "23"]
+true
+101
+42
+1.5
+abc
+1
+[1, 2]
+""
+[]
+0
+true

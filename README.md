@@ -1,249 +1,146 @@
 # Railcar
 
-Eight things in one:
+A Ruby → Crystal transpiler.
 
-1. **Crystal transpiler** -- converts a Ruby on Rails application into a Crystal web application
-2. **Elixir transpiler** -- converts a Ruby on Rails application into an Elixir web application
-3. **Go transpiler** -- converts a Ruby on Rails application into a Go web application
-4. **Python transpiler** -- converts a Ruby on Rails application into a Python web application
-5. **Rust transpiler** -- converts a Ruby on Rails application into a Rust web application
-6. **TypeScript transpiler** -- converts a Ruby on Rails application into a TypeScript web application
-7. **Framework** -- a Rails-compatible runtime for Crystal, currently covering ActiveRecord and Hotwire, with more to come
-8. **RBS generator** -- produces RBS type signatures for existing Rails apps, using Crystal's semantic type inference to determine method return types and instance variable types
+Forked from [rubys/railcar](https://github.com/rubys/railcar), which converts a
+Ruby on Rails app into a Crystal/Elixir/Go/Python/Rust/TypeScript web app. This
+fork has one target and a much larger ambition: **any Ruby**, not just Rails
+apps.
 
-These mix and match. Both Ruby and Crystal input files are supported in the same project, so you can start with a Rails app, generate the Crystal version, then gradually rewrite individual files in Crystal. The pipeline handles both seamlessly.
+**Status: early.** General Ruby does not work yet. See [Where it stands](#where-it-stands).
 
-**Status:** Early proof of concept -- see [Status](#status) below.
-
-## Demo
-
-Railcar transpiles a [Rails blog app](https://ruby2js.github.io/ruby2js/releases/demo-blog.tar.gz) (built by this [creation script](https://github.com/ruby2js/ruby2js/blob/master/test/blog/create-blog)) into Crystal, Elixir, Go, Python, Rust, and TypeScript.
-
-- **[Browse the generated code](https://rubys.github.io/railcar/)** -- compare the original Ruby source side-by-side with each target's output
-- **[Run the blog in your browser](https://ruby2js.github.io/ruby2js/blog/)** -- an in-browser version of the same app, powered by ruby2js
-
-## What it does
-
-Given a Rails app directory, Railcar parses the source code, applies a chain of AST transformations, and generates a Crystal, Elixir, Go, Python, Rust, or TypeScript application.
+## What it is
 
 ```
-Source (.rb or .cr)
+Ruby source (.rb)
     |
     v
-Parse (Prism for Ruby, Crystal parser for Crystal)
+Parse (Prism, the official Ruby parser)
     |
     v
-Crystal AST (canonical intermediate representation)
+Crystal AST (intermediate representation)
     |
     v
-Shared filter chain (Rails-specific transformations)
+Lowering passes (Ruby semantics → Crystal semantics)
     |
-    +--> Crystal filters --> Crystal.format --> .cr/.ecr output
-    |
-    +--> Elixir filters --> EexConverter --> .ex/.eex output
-    |
-    +--> Go filters --> GoViewEmitter --> .go output
-    |
-    +--> Python filters --> Cr2Py --> PyAST --> .py output
-    |
-    +--> Rust filters --> Cr2Rs --> .rs output
-    |
-    +--> TypeScript filters --> Cr2Ts --> .ts/.ejs output
+    v
+Crystal source (.cr)
 ```
 
-The shared filters normalize Rails conventions (instance variables, params, respond_to, strong params, redirects, render calls) into a target-neutral AST. Target-specific filters and emitters handle the language differences.
+Crystal's own AST is the IR, for two reasons: serialising it gives idiomatic
+Crystal nearly for free, and Crystal's type inference engine can be run over it
+to resolve Ruby's duck typing *before* emission.
 
-## Prerequisites
+## Where it stands
 
-- [Crystal](https://crystal-lang.org/install/) >= 1.10.0
-- Ruby with the [prism](https://rubygems.org/gems/prism) gem installed (`gem install prism`)
-- SQLite3 development headers
-- Optional: [Elixir](https://elixir-lang.org/install.html) >= 1.17 (for Elixir target)
-- Optional: [Go](https://go.dev/dl/) >= 1.21 (for Go target)
-- Optional: [Node.js](https://nodejs.org/) >= 18 (for TypeScript target)
-- Optional: [Rust](https://www.rust-lang.org/tools/install) >= 1.75 (for Rust target)
-- Optional: [uv](https://docs.astral.sh/uv/) (for Python target)
-- Optional: [tailwindcss](https://tailwindcss.com/docs/installation) or `gem install tailwindcss-rails` for styled output
+Two things work today:
+
+1. **The inherited Rails path.** A Rails app (models, controllers, ERB views,
+   routes, Turbo Streams) transpiles to a Crystal web app that compiles and
+   passes its specs. `make test` runs 313 Crystal specs; CI generates the demo
+   blog and builds it.
+2. **Single-file transpilation.** `railcar --emit file.rb` translates one Ruby
+   file to Crystal on stdout. This is the entry point the conformance suite uses.
+
+General Ruby does not work yet, and it is not close. The current translator
+models 31 of Prism's 151 node types; the rest are silently degraded. That
+silence is the real problem, so the first piece of infrastructure added here is
+a harness that turns it into a measurement.
+
+## Conformance
+
+```bash
+make conformance
+```
+
+`conformance/cases/` holds self-contained Ruby programs. Ruby is the oracle:
+passing means the transpiled Crystal compiles, runs, and prints exactly what
+`ruby` prints. Current baseline: **1/25**.
+
+Every case is graded at four separate stages (`TRANSPILE`, `COMPILE`, `RUN`,
+`MATCH`), because "it failed" hides whether the translator, the type checker, or
+the semantics is at fault. `railcar --emit --stats` additionally reports which
+Prism node types the translator degraded — that table is the syntax work queue.
+
+See [conformance/README.md](conformance/README.md).
+
+## The hard part
+
+Crystal is statically typed; Ruby is not. Three layers, very different costs:
+
+1. **Syntax** — finite. ~120 node types left, each mechanical. The harness
+   measures this directly.
+2. **Stdlib semantics** — large but bounded. Crystal's core API overlaps Ruby's
+   heavily but not exactly (`String#include?`/`includes?`). Handled by a
+   table-driven method map plus a `ruby_compat` shim where a name has no Crystal
+   equivalent.
+3. **Dynamicity** — unbounded unless designed for. `send`, `define_method`,
+   `method_missing`, `eval`, open classes, refinements.
+
+The design is **tiered**: emit idiomatic Crystal first, run semantic analysis,
+and lower only the methods that fail static analysis onto a dynamic
+representation. Per-method granularity, not per-program. The type checker
+decides where the boundary is.
+
+Known outright limits, which will not be solved: `eval` of arbitrary strings,
+refinements, and Ruby's threading/fiber-scheduling semantics.
 
 ## Build
+
+Requires Crystal ≥ 1.10, Ruby (for the `prism` parser), and SQLite3 headers.
 
 ```bash
 make
 ```
 
-This will:
-1. Locate and build `libprism` from the prism gem
-2. Compile the `railcar` binary to `build/railcar`
+`make` builds `libprism` from the prism gem. On Rubies where prism ships as a
+*default gem* there is no source tree to build from, so install a standalone
+copy and point the build at it:
+
+```bash
+gem install prism --install-dir /tmp/prismgem
+make PRISM_GEM=/tmp/prismgem/gems/prism-1.8.2
+```
 
 ## Usage
 
 ```bash
-# Generate a Crystal app
-build/railcar /path/to/rails/app /path/to/output
-cd /path/to/output
-shards install
-crystal build src/app.cr
+# one file
+build/railcar --emit path/to/file.rb
 
-# Generate a Python app
-build/railcar --python /path/to/rails/app /path/to/output
-cd /path/to/output
-uv run python3 app.py
+# a Rails app (the inherited path)
+build/railcar path/to/rails/app path/to/output
+cd path/to/output && shards install && crystal build src/app.cr
 
-# Generate a TypeScript app
-build/railcar --typescript /path/to/rails/app /path/to/output
-cd /path/to/output
-npm install
-npx tsx app.ts
-
-# Generate an Elixir app
-build/railcar --elixir /path/to/rails/app /path/to/output
-cd /path/to/output
-mix deps.get
-mix run --no-halt
-
-# Generate a Go app
-build/railcar --go /path/to/rails/app /path/to/output
-cd /path/to/output
-go mod tidy
-go run .
-
-# Generate a Rust app
-build/railcar --rust /path/to/rails/app /path/to/output
-cd /path/to/output
-cargo run
-
-# Generate RBS type signatures
-build/railcar --rbs /path/to/rails/app /path/to/output
+# RBS type signatures for a Rails app
+build/railcar --rbs path/to/rails/app path/to/output
 ```
-
-Target flags also accept short forms: `--cr`, `--ex`, `--go`, `--py`, `--rs`, `--ts`, or `--target=rust`.
 
 ## Test
 
 ```bash
-make test
+make test           # 313 Crystal specs
+make conformance    # Ruby → Crystal conformance suite
 ```
 
-Downloads a sample Rails blog app and runs the spec suite (313 Crystal specs). CI also generates and tests the Crystal blog (compiled + crystal spec), the Elixir blog (21 ExUnit tests), the Go blog (21 go test tests), the Python blog (21 pytest tests), the Rust blog (21 cargo test tests), and the TypeScript blog (21 node:test tests).
+## Roadmap
 
-## Try it
+1. Land the conformance harness and a baseline number. *(done — 1/25)*
+2. Complete the Prism → Crystal translation for the ~120 missing node types,
+   and make any remaining degradation a hard error instead of silent output.
+3. Build the `ruby_compat` layer for the Ruby core API that Crystal spells
+   differently or lacks.
+4. Add the dynamic tier for metaprogramming, in `conformance/dynamic/`.
+5. Retire the Rails-specific filters. Rails becomes a library on top of plain
+   Ruby support, not a special case in the pipeline.
 
-```bash
-git clone https://github.com/rubys/railcar
-cd railcar
-make
-make test
-npx github:ruby2js/juntos --demo blog
-```
+## Relationship to upstream and ruby2js
 
-Generate and run each target:
-
-```bash
-# Crystal
-./build/railcar blog crystal-blog
-cd crystal-blog && shards install
-crystal build src/app.cr -o blog && crystal spec && ./blog
-
-# Python
-./build/railcar --python blog python-blog
-cd python-blog
-uv run --extra test python -m pytest tests/ -v
-uv run python app.py
-
-# TypeScript
-./build/railcar --typescript blog ts-blog
-cd ts-blog && npm install
-npx tsx --test tests/*.test.ts
-npx tsx app.ts
-
-# Elixir
-./build/railcar --elixir blog ex-blog
-cd ex-blog && mix deps.get
-mix test --no-start
-mix run --no-halt
-
-# Go
-./build/railcar --go blog go-blog
-cd go-blog && go mod tidy
-go test ./...
-go run .
-
-# Rust
-./build/railcar --rust blog rust-blog
-cd rust-blog
-cargo test -- --test-threads=1
-cargo run
-```
-
-Open multiple browser tabs to see real-time Turbo Streams updates.
-
-## What works
-
-The blog demo exercises these patterns across Crystal, Elixir, Go, Python, Rust, and TypeScript targets:
-
-- **Models** -- `has_many`, `belongs_to`, `validates` (presence, length), `dependent: :destroy`
-- **Controllers** -- CRUD actions, `before_action`, strong params, `respond_to`, `redirect_to` with flash, `render` with status codes
-- **Views** -- ERB to ECR (Crystal), EEx templates (Elixir), Go/Rust view functions, Python string functions, or EJS templates (TypeScript); `link_to`, `button_to`, `form_with`, partials, `render @collection`
-- **Routes** -- `resources`, nested resources, `root`
-- **Tests** -- Minitest to Crystal spec, ExUnit, go test, pytest, cargo test, or node:test; model and controller tests; fixtures
-- **Real-time** -- ActionCable/WebSocket with Turbo Streams broadcasting
-
-**Crystal:** 313 specs passing, compiled binary, full ActiveRecord-like runtime with macros.
-
-**Elixir:** 21 tests passing (9 model + 12 controller), Plug + Bandit server, hand-written ORM runtime with Exqlite, EEx templates, Tailwind CSS, Turbo Streams with ActionCable WebSocket via WebSock.
-
-**Go:** 21 tests passing (9 model + 12 controller), net/http server, hand-written ORM runtime with modernc.org/sqlite, view functions (no template engine), Tailwind CSS, Turbo Streams with ActionCable WebSocket via nhooyr.io/websocket.
-
-**Python:** 21 tests passing (9 model + 12 controller), aiohttp async server, hand-written ORM runtime with direct attribute access, Tailwind CSS, Turbo Streams with ActionCable WebSocket.
-
-**Rust:** 21 tests passing (9 model + 12 controller), Axum async server, hand-written ORM runtime with rusqlite (bundled), view functions (no template engine), Tailwind CSS, Turbo Streams with ActionCable WebSocket via Axum WebSocket.
-
-**TypeScript:** 21 tests passing (9 model + 12 controller), Express server, hand-written ORM runtime with better-sqlite3, EJS templates, Tailwind CSS, Turbo Streams with ActionCable WebSocket via ws.
-
-## Status
-
-The architecture is solid: a clean pipeline from Prism parse through composable AST filters to target output, with a language-agnostic intermediate representation that separates concerns well. The filter chain is the right abstraction -- each new Rails pattern is a small, testable transformer.
-
-The implementation, however, is held together with bailing wire and chewing gum. A non-exhaustive list:
-
-- **Hard-coded database** -- SQLite only, connection string baked into the generated app
-- **Hard-coded layout** -- a single inline HTML template rather than converting the Rails layout
-- **Hard-coded import map** -- Turbo JS served as a static file, no asset pipeline
-- **Hard-coded port** -- always binds to 0.0.0.0:3000
-- **Flash as a global hash** -- `FLASH_STORE` is a process-global `Hash`, not per-request (Crystal); flash not yet implemented (Python/TypeScript)
-
-These shortcuts are in place not because the problems are hard, but because they are known to be solvable -- each has a clear path to a proper implementation. The goal at this stage was to prove the pipeline works end to end.
-
-Despite all of this, the proof of concept produces real, observable results: a Rails blog app with models, controllers, views, nested resources, validations, and tests transpiles to six languages and runs.
-
-## What needs work
-
-Many common Rails patterns are not yet implemented:
-
-- **Models** -- scopes, enums, callbacks (beyond stripping), polymorphic associations, `has_one :through`, custom validators
-- **Controllers** -- filters beyond `before_action`, rescue_from, streaming, multi-format responses
-- **Views** -- Action Text, complex form builders, content_for, layout transpilation
-- **Ruby standard library** -- string, array, hash methods beyond the basics. Handled via table-driven `MethodMap` that maps Ruby methods to target-native equivalents (same approach as [Ruby2JS's functions filter](https://www.ruby2js.com/docs/filters/functions))
-- **Gems** -- Devise, Pundit, Sidekiq, and other common gems each need their own filters
-- **Infrastructure** -- ActiveStorage, ActionMailer, background jobs
-- **Runtime metaprogramming** -- `eval`, `method_missing`, dynamic `send` cannot be transpiled
-
-The filter architecture is designed so each of these can be added incrementally. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design direction.
-
-## Adding a new target language
-
-The shared Rails filters handle ~50% of the work for any target. To add a new language:
-
-1. Write a **language emitter** that serializes Crystal AST to the target syntax
-2. Write **language-specific filters** (constructor syntax, redirect/render patterns)
-3. Write **infrastructure** (HTTP server, routing, ORM, WebSocket)
-4. Write a **test adapter** (test framework integration)
-
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the filter pipeline details.
-
-## Relationship to ruby2js
-
-Railcar is a sibling project to [ruby2js](https://www.ruby2js.com/), which transpiles Ruby to JavaScript. They share the same Prism parser, the same inflector, and the same architectural philosophy: parse source, transform an AST through composable filters, serialize the result. Knowledge from one project transfers to the other. The demo blog used as Railcar's test input is built by the [ruby2js CI](https://github.com/ruby2js/ruby2js/blob/master/test/blog/create-blog) and can be [run in the browser](https://ruby2js.github.io/ruby2js/blog/).
+Diverged from [rubys/railcar](https://github.com/rubys/railcar), which remains
+the multi-target Rails project. Both descend from the ideas in
+[ruby2js](https://www.ruby2js.com/): parse with Prism, transform an AST through
+composable filters, serialise the result. The demo blog used by the Rails tests
+is built by the [ruby2js CI](https://github.com/ruby2js/ruby2js/blob/master/test/blog/create-blog).
 
 ## License
 

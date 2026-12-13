@@ -1,0 +1,98 @@
+# Conformance suite
+
+This measures the only thing the project actually promises: **does arbitrary
+Ruby transpile to Crystal that compiles and behaves the same?**
+
+Without a number, "supports all Ruby" is unfalsifiable. This is the number.
+
+## The oracle is Ruby
+
+Every case in `cases/` is a self-contained, deterministic Ruby program. The
+expected output is whatever `ruby` prints — there are no hand-written
+expectations to drift out of sync. Adding a case costs one file.
+
+```bash
+make conformance                    # run every case
+ruby tools/conformance.rb -f arrays # one family
+ruby tools/conformance.rb -v        # show compiler diagnostics
+ruby tools/conformance.rb --stats   # syntax-coverage census only
+ruby tools/conformance.rb --update  # regenerate expected outputs
+```
+
+## Four stages, reported separately
+
+A case is graded through the whole pipeline, and each stage is counted
+independently because "it failed" hides very different problems:
+
+| Stage | Meaning | Who fixes it |
+|-------|---------|--------------|
+| `TRANSPILE` | Prism → Crystal AST → Crystal source | the translator |
+| `COMPILE` | the emitted Crystal builds | translator, method map, `ruby_compat` shim |
+| `RUN` | the binary exits cleanly | runtime / lowering passes |
+| `MATCH` | stdout equals Ruby's | semantics |
+
+A `COMPILE` failure is a *name or type* problem (wrong method name, missing
+stdlib, untyped nil). A `MATCH` failure is a *semantics* problem — the worst
+kind, because the program ran and lied.
+
+## Degraded node types: the silent-failure census
+
+The translator has a generic fallback that flattens any Prism node it doesn't
+model into a sequence of its children. That never raises; it just produces
+wrong code (`case/when` becomes "run every branch", `x ||= 5` becomes `x = 5`).
+
+`railcar --emit --stats` counts every node that hits that path, and the harness
+aggregates it across the corpus. This table is the layer-1 work queue: it names
+the syntax to implement, in frequency order, independent of which cases happen
+to compile.
+
+## Adding a case
+
+1. Write `cases/NNN_name.rb` — self-contained, deterministic, prints to stdout.
+   No gems, no network, no clock, no temp files.
+2. `ruby cases/NNN_name.rb` must exit 0 and print stable output.
+3. `ruby tools/conformance.rb --update` to record the oracle output.
+4. Commit both.
+
+Keep each case tight: one family of behavior per file makes failures point at
+a cause. A case that fails should fail for one reason.
+
+## Baseline
+
+Measured on 2026-12-13, after the Crystal-only cleanup:
+
+```
+25 cases, 1 pass (4.0%)
+
+  COMPILE   24
+```
+
+Two things worth reading from that:
+
+- **Nothing fails at `TRANSPILE`.** The emitted code is usually syntactically
+  valid Crystal. It fails to *type-check*, because Ruby's core API and Crystal's
+  diverge in names and in types (`String#include?` vs `includes?`, `Integer` vs
+  `Int`, Ruby's `[]` slice with two arguments, nil unions).
+- **The first passing case is `240_string_length_multibyte`**, which pins
+  `String#length` → `String#size` across ASCII, Latin-1, CJK and emoji. It is
+  the only mapping implemented so far, and it exists to prove the loop works
+  end to end: Ruby oracle → transpile → compile → run → identical output.
+
+Top degraded node types across the corpus, i.e. the syntax still to build:
+
+```
+RangeNode  34   LocalVariableTargetNode 30   InNode 10   WhenNode 9
+ModuleNode  8   YieldNode 8                  ConstantWriteNode 7
+RescueNode  7   RegularExpressionNode 6      MultiWriteNode 6
+```
+
+## The dynamic suite
+
+`conformance/dynamic/` (not yet populated) holds cases whose semantics need the
+dynamic tier: `send`, `define_method`, `method_missing`,
+`instance_variable_get/set`, `Struct.new`, open classes, `eval`. They are kept
+separate so the static suite can reach 100% without pretending those cases pass.
+
+```bash
+ruby tools/conformance.rb -d conformance/dynamic
+```

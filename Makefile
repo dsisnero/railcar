@@ -42,7 +42,17 @@ $(BUILD_DIR)/railcar-ast: $(LIB_DIR)/libprism.a lib/llvm $(shell find src -name 
 test: $(LIB_DIR)/libprism.a $(BUILD_DIR)/demo/blog/Gemfile
 	CRYSTAL_CONFIG_PATH="lib:$(CRYSTAL_STDLIB)" crystal spec
 
+# Conformance: measures how much plain Ruby actually transpiles, compiles,
+# and produces the same output as Ruby itself. Ruby is the oracle, so this
+# needs no stored expectations beyond the cache in conformance/expected.
+conformance: $(BUILD_DIR)/railcar
+	ruby tools/conformance.rb
+
+# Regenerate the oracle outputs (run after adding or editing cases).
+conformance-update: $(BUILD_DIR)/railcar
+	ruby tools/conformance.rb --update
+
 clean:
 	rm -rf $(BUILD_DIR)
 
-.PHONY: all test clean
+.PHONY: all test conformance conformance-update clean

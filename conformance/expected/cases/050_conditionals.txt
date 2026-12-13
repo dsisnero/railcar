@@ -1,0 +1,20 @@
+/Volumes/extreme_ssd/repos/github.com/rubys/railcar/conformance/cases/050_conditionals.rb:54: warning: string literal in condition
+big
+big
+yes
+odd
+medium
+not huge
+int 1
+str a
+nil
+other
+good
+mid
+zero
+false
+true
+true
+[]
+truthy
+truthy

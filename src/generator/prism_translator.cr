@@ -22,6 +22,39 @@ module Railcar
     @filename : String
     @line_offsets : Array(Int32)
 
+    # Counts of Prism node types that had no explicit handler and were
+    # degraded by the generic fallback. Those degradations are silent, so
+    # this table is the only signal that a construct was mistranslated.
+    # Process-wide by design: the conformance harness aggregates it across
+    # a whole corpus.
+    @@unhandled = {} of String => Int32
+
+    def self.reset_stats : Nil
+      @@unhandled.clear
+    end
+
+    # Node type name => number of times it fell through to a lossy path.
+    def self.unhandled : Hash(String, Int32)
+      @@unhandled
+    end
+
+    private def note_unhandled(node : Prism::Node) : Nil
+      name = case node
+             when Prism::GenericNode
+               generic_node_name(node)
+             else
+               node.class.name.split("::").last
+             end
+      @@unhandled[name] = (@@unhandled[name]? || 0) + 1
+    end
+
+    private def generic_node_name(node : Prism::GenericNode) : String
+      return "Unknown" if node.type_id == 0
+      Prism::NodeType.new(node.type_id).to_s
+    rescue
+      "NodeType#{node.type_id}"
+    end
+
     def initialize(@source = "", @filename = "")
       @line_offsets = build_line_offsets(@source)
     end
@@ -155,6 +188,9 @@ module Railcar
       when Prism::IntegerNode
         locate(Crystal::NumberLiteral.new(node.value.to_s), node)
 
+      when Prism::FloatNode
+        locate(Crystal::NumberLiteral.new(node.value.to_s), node)
+
       when Prism::TrueNode
         locate(Crystal::BoolLiteral.new(true), node)
 
@@ -245,7 +281,10 @@ module Railcar
 
       # --- Generic fallback ---
       when Prism::GenericNode
-        # Translate children we can see
+        # No explicit handler: this construct is being degraded to a flat
+        # list of its children, which is almost never semantically correct.
+        # Record it so the conformance harness can report the gap.
+        note_unhandled(node)
         children = node.child_nodes
         if children.empty?
           Crystal::Nop.new
@@ -256,7 +295,8 @@ module Railcar
         end
 
       else
-        STDERR.puts "railcar: unhandled Prism node type: #{node.class.name}"
+        note_unhandled(node)
+        STDERR.puts "railcar: unhandled Prism node type: #{node.class.name}" if ENV["RAILCAR_VERBOSE"]?
         Crystal::Nop.new
       end
     end

@@ -1,0 +1,18 @@
+Cat says meow
+Cat
+Cat says purr
+Animal(Cat)
+Animalia
+Dog: Rex says woof
+Rex fetches
+true
+true
+Dog
+Animal
+[10, 20, 30]
+30
+true
+3
+2
+1
+false

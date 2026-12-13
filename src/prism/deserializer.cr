@@ -228,6 +228,10 @@ module Prism
         node.elements = read_node_array
         skip_location # closing_loc
         node
+      when 54 # FloatNode: double
+        node = FloatNode.new
+        node.value = read_double
+        node
       when 82 # IntegerNode: integer
         node = IntegerNode.new
         node.value = read_integer
@@ -409,6 +413,12 @@ module Prism
       b = @data[@pos]
       @pos += 1
       b
+    end
+
+    private def read_double : Float64
+      value = IO::ByteFormat::LittleEndian.decode(Float64, @data[@pos, 8])
+      @pos += 8
+      value
     end
 
     private def read_varuint : UInt32

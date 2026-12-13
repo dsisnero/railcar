@@ -1,0 +1,39 @@
+["The", "quick", "brown", "fox"]
+true
+The QUICK brown fox
+"Th* q**ck br*wn f*x"
+"The quick brown fox"
+pad  |
+  pad|
+quick
+quick
+bro
+2
+Thequickbrownfox
+quick brown fox
+The quick brown
+19
+The
+4
+["a", "b", "c"]
+The quick brown fox
+Hello
+Hello world
+Hello
+abd
+ba
+120
+x
+0
+true
+aaa
+abc
+h
+o
+false
+true
+true
+_camel_case
+One Two
+3
+294
