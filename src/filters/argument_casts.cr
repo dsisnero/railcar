@@ -69,6 +69,14 @@ module Railcar
 
       case node
       when Crystal::Def
+        # Forwarding definitions generated from `alias` have a single splat and
+        # no real signature; counting them would make the target ambiguous and
+        # disable casting for the method that needs it.
+        if node.args.size == 1 && node.args[0].name == "__alias_args"
+          gather(node.body)
+          return
+        end
+
         signature = node.args.map { |arg| arg.restriction.try(&.to_s) }
         if @signatures.has_key?(node.name)
           # Two definitions with the same name: overload resolution is the
