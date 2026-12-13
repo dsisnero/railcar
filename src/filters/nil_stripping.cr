@@ -1,29 +1,27 @@
-# Filter: strip nil from instance variables read as receivers.
+# Filter: give instance variables a nil starting value, and strip that nil at
+# reads.
 #
-# Ruby instance variables exist from first assignment and are nil before it.
-# Crystal requires an instance variable to be assigned in `initialize`, and if
-# it is only assigned elsewhere it becomes nilable:
+# Two halves of the same problem. Ruby instance variables exist from first
+# assignment and are nil before it; a variable assigned on only one branch is
+# still nil on the other:
 #
-#   class Border
-#     def [](key)
-#       @data[key]        # @data is Hash | Nil here
-#     end
-#
-#     def data=(value)
-#       @data = value     # only assignment; initialize never touches it
-#     end
+#   def initialize(options)
+#     @value, options = options, {} unless Hash === options
 #   end
 #
-# Ruby fails the same way at runtime (NoMethodError on nil), so the nil half of
-# the union is unreachable in any program that works. Inserting `not_nil!` where
-# the variable is used as a *receiver* preserves the meaning and lets the code
-# compile:
+# Crystal needs the type before any branch runs, so it cannot infer this
+# ("can't infer the type of instance variable '@value'"). Assigning nil first
+# makes the variable `T | Nil`, which is exactly Ruby's meaning.
 #
-#   @data.not_nil![key]
+# The second half follows from the first: a nilable variable cannot be used as a
+# receiver, so `@data[key]` becomes `@data.not_nil![key]`. Ruby would raise
+# NoMethodError on that same nil, so no working program changes behaviour; but
+# each insertion is marked, because it is a place worth a human look.
 #
-# Deliberately narrow: only reads used as a receiver are rewritten. Assignments
-# keep their target, and a bare `if @data` stays a truthiness test rather than
-# becoming always-true.
+# "Unconditionally assigned" means a direct statement at the top level of
+# initialize. Anything assigned only inside a conditional counts as nullable,
+# which is why this pass owns both halves rather than leaving the question to
+# two different definitions.
 
 require "compiler/crystal/syntax"
 require "../generator/translation_notes"
@@ -31,71 +29,107 @@ require "../generator/translation_notes"
 module Railcar
   class NilStripping < Crystal::Transformer
     def transform(node : Crystal::ClassDef) : Crystal::ASTNode
-      initialized = Set(String).new
       assigned = Set(String).new
-      Gather.new(initialized, assigned).walk(node.body, "initialize")
+      initializer = nil
 
-      nullable = assigned - initialized
+      if body = node.body.as?(Crystal::Expressions)
+        body.expressions.each do |statement|
+          next unless statement.is_a?(Crystal::Def)
+          definition = statement.as(Crystal::Def)
+          initializer = definition if definition.name == "initialize"
+          Gather.new(assigned).walk(definition.body)
+        end
+      end
+
+      unconditional = initializer ? top_level_assignments(initializer.body) : Set(String).new
+      nullable = assigned - unconditional
+
+      if (init = initializer) && !nullable.empty?
+        defaults = nullable.to_a.map do |name|
+          Crystal::Assign.new(
+            Crystal::InstanceVar.new(name),
+            Crystal::NilLiteral.new).as(Crystal::ASTNode)
+        end
+        init.body = Crystal::Expressions.new(defaults + [init.body])
+      end
+
       node.body = Rewriter.new(nullable).transform(node.body)
       node
     end
 
-    # Which instance variables are assigned in initialize, and which anywhere.
-    class Gather
-      def initialize(@initialized : Set(String), @assigned : Set(String))
-      end
+    # Ivars assigned by a direct statement of the method body, not nested in a
+    # conditional or loop. Those are the ones Crystal can type without help.
+    private def top_level_assignments(node : Crystal::ASTNode?) : Set(String)
+      names = Set(String).new
+      statements = node.is_a?(Crystal::Expressions) ?
+        node.as(Crystal::Expressions).expressions : [node].compact
 
-      def walk(node : Crystal::ASTNode?, method : String) : Nil
-        return unless node
-
-        case node
-        when Crystal::Def
-          walk(node.body, node.name)
+      statements.each do |statement|
+        case statement
         when Crystal::Assign
-          record(node.target, method)
-          walk(node.value, method)
+          target = statement.as(Crystal::Assign).target
+          names << target.as(Crystal::InstanceVar).name if target.is_a?(Crystal::InstanceVar)
         when Crystal::OpAssign
-          record(node.target, method)
-          walk(node.value, method)
+          target = statement.as(Crystal::OpAssign).target
+          names << target.as(Crystal::InstanceVar).name if target.is_a?(Crystal::InstanceVar)
         when Crystal::MultiAssign
-          node.targets.each { |t| record(t, method) }
-          node.values.each { |v| walk(v, method) }
-        when Crystal::Call
-          # `@x ||= v` on an index target arrives as a call target; `@x` as an
-          # argument is a read and is not recorded here.
-          walk(node.obj, method)
-          node.args.each { |a| walk(a, method) }
-          walk(node.block.try(&.body), method)
-        when Crystal::Expressions
-          node.expressions.each { |e| walk(e, method) }
-        when Crystal::If, Crystal::Unless
-          walk(node.then, method); walk(node.else, method)
-        when Crystal::While, Crystal::Until
-          walk(node.body, method)
-        when Crystal::Block
-          walk(node.body, method)
-        when Crystal::ClassDef, Crystal::ModuleDef
-          # Nested types have their own instance variables.
+          statement.as(Crystal::MultiAssign).targets.each do |t|
+            names << t.as(Crystal::InstanceVar).name if t.is_a?(Crystal::InstanceVar)
+          end
         end
       end
 
-      private def record(target : Crystal::ASTNode, method : String) : Nil
+      names
+    end
+
+    # Every instance variable assigned anywhere in a method.
+    class Gather
+      def initialize(@names : Set(String))
+      end
+
+      def walk(node : Crystal::ASTNode?) : Nil
+        return unless node
+
+        case node
+        when Crystal::Assign
+          record(node.as(Crystal::Assign).target)
+          walk(node.as(Crystal::Assign).value)
+        when Crystal::OpAssign
+          record(node.as(Crystal::OpAssign).target)
+          walk(node.as(Crystal::OpAssign).value)
+        when Crystal::MultiAssign
+          node.as(Crystal::MultiAssign).targets.each { |t| record(t) }
+          node.as(Crystal::MultiAssign).values.each { |v| walk(v) }
+        when Crystal::Call
+          walk(node.as(Crystal::Call).obj)
+          node.as(Crystal::Call).args.each { |a| walk(a) }
+          walk(node.as(Crystal::Call).block.try(&.body))
+        when Crystal::Expressions
+          node.as(Crystal::Expressions).expressions.each { |e| walk(e) }
+        when Crystal::If, Crystal::Unless
+          walk(node.then); walk(node.else)
+        when Crystal::While, Crystal::Until
+          walk(node.body)
+        when Crystal::Block
+          walk(node.as(Crystal::Block).body)
+        when Crystal::Def, Crystal::ClassDef, Crystal::ModuleDef
+          # Nested definitions have their own variables.
+        end
+      end
+
+      private def record(target : Crystal::ASTNode) : Nil
         return unless target.is_a?(Crystal::InstanceVar)
-        name = target.as(Crystal::InstanceVar).name
-        @assigned << name
-        @initialized << name if method == "initialize"
+        @names << target.as(Crystal::InstanceVar).name
       end
     end
 
-    # Wraps reads of a nilable instance variable when it is used as a receiver.
     class Rewriter < Crystal::Transformer
       def initialize(@nullable : Set(String))
       end
 
       def transform(node : Crystal::Call) : Crystal::ASTNode
-        # Recurse first, then wrap. Wrapping before recursing re-enters this
-        # method on the wrapper whose receiver is still the instance variable,
-        # and recurses forever.
+        # Recurse first. Wrapping before recursing re-enters this method on the
+        # wrapper, whose receiver is still the instance variable.
         node.obj = node.obj.try(&.transform(self))
         node.args = node.args.map(&.transform(self).as(Crystal::ASTNode))
         node.named_args = node.named_args.try(&.map { |na|
