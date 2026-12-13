@@ -15,6 +15,7 @@
 require "compiler/crystal/syntax"
 require "../prism/bindings"
 require "../prism/deserializer"
+require "./translation_notes"
 
 module Railcar
   class PrismTranslator
@@ -22,32 +23,7 @@ module Railcar
     @filename : String
     @line_offsets : Array(Int32)
 
-    # Counts of Prism node types that had no explicit handler and were
-    # degraded by the generic fallback. Those degradations are silent, so
-    # this table is the only signal that a construct was mistranslated.
-    # Process-wide by design: the conformance harness aggregates it across
-    # a whole corpus.
-    @@unhandled = {} of String => Int32
-
-    def self.reset_stats : Nil
-      @@unhandled.clear
-    end
-
-    # Node type name => number of times it fell through to a lossy path.
-    def self.unhandled : Hash(String, Int32)
-      @@unhandled
-    end
-
-    private def note_unhandled(node : Prism::Node) : Nil
-      name = case node
-             when Prism::GenericNode
-               generic_node_name(node)
-             else
-               node.class.name.split("::").last
-             end
-      @@unhandled[name] = (@@unhandled[name]? || 0) + 1
-    end
-
+    # Which Prism node type a generic (unmodelled) node is, by name.
     private def generic_node_name(node : Prism::GenericNode) : String
       return "Unknown" if node.type_id == 0
       Prism::NodeType.new(node.type_id).to_s
@@ -281,24 +257,38 @@ module Railcar
 
       # --- Generic fallback ---
       when Prism::GenericNode
-        # No explicit handler: this construct is being degraded to a flat
-        # list of its children, which is almost never semantically correct.
-        # Record it so the conformance harness can report the gap.
-        note_unhandled(node)
-        children = node.child_nodes
-        if children.empty?
-          Crystal::Nop.new
-        elsif children.size == 1
-          translate(children[0])
-        else
-          locate(Crystal::Expressions.new(children.map { |c| translate(c) }), node)
+        # No explicit handler. Emit the children as a sequence (the best
+        # approximation available) and record what was lost, so the generated
+        # code carries a TODO naming this construct. Never abort: partial
+        # translation with a visible marker beats no output.
+        type_name = generic_node_name(node)
+        result = begin
+          children = node.child_nodes
+          if children.empty?
+            Crystal::Nop.new
+          elsif children.size == 1
+            translate(children[0])
+          else
+            locate(Crystal::Expressions.new(children.map { |c| translate(c) }), node)
+          end
         end
+        note = record_note(type_name, node)
+        Notes.tag(result, note)
+        result
 
       else
-        note_unhandled(node)
-        STDERR.puts "railcar: unhandled Prism node type: #{node.class.name}" if ENV["RAILCAR_VERBOSE"]?
-        Crystal::Nop.new
+        type_name = node.class.name.split("::").last
+        note = record_note(type_name, node)
+        result = Crystal::Nop.new
+        Notes.tag(result, note)
+        result
       end
+    end
+
+    # Record that a construct could not be translated faithfully.
+    private def record_note(type_name : String, node : Prism::Node) : Notes::Note
+      loc = location_for(node)
+      Notes.record(type_name, loc.filename.to_s, loc.line_number, loc.column_number)
     end
 
     # --- Call translation ---

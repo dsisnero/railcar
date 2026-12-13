@@ -35,16 +35,40 @@ A `COMPILE` failure is a *name or type* problem (wrong method name, missing
 stdlib, untyped nil). A `MATCH` failure is a *semantics* problem — the worst
 kind, because the program ran and lied.
 
-## Degraded node types: the silent-failure census
+## Untranslated constructs: markers, not failures
 
-The translator has a generic fallback that flattens any Prism node it doesn't
-model into a sequence of its children. That never raises; it just produces
-wrong code (`case/when` becomes "run every branch", `x ||= 5` becomes `x = 5`).
+The transpiler never refuses to produce output. A construct it can't handle
+faithfully is emitted as the best approximation available, with a marker comment
+placed immediately above the code it affects:
 
-`railcar --emit --stats` counts every node that hits that path, and the harness
-aggregates it across the corpus. This table is the layer-1 work queue: it names
-the syntax to implement, in frequency order, independent of which cases happen
-to compile.
+```crystal
+# TODO(railcar T025 CaseNode) app/x.rb:12:3 -- case/when has no Crystal
+#   equivalent yet; branches were emitted as sequential expressions, so EVERY
+#   branch may execute
+```
+
+Each file also gets a header summarising every distinct marker it contains.
+Marker codes come from the Prism node type id (`T025` = `CaseNode`), which is
+stable across Prism releases, so `grep T025` finds every occurrence of the same
+gap no matter which project it appears in.
+
+This is deliberate: hard errors stop you from seeing how much *else* would have
+translated. Markers let a whole app compile, run, and be inspected, with the
+approximations visible at the exact lines that need work.
+
+`railcar --emit --stats` prints the aggregated triage list, and the harness
+collects it across the corpus:
+
+```
+$ ruby tools/conformance.rb --stats
+Untranslated constructs across 25 cases:
+  T122 RangeNode                 34
+  T097 LocalVariableTargetNode   30
+  T071 InNode                    10
+```
+
+That is the layer-1 work queue, in frequency order, independent of which cases
+happen to compile. Fix from the top.
 
 ## Adding a case
 
@@ -69,10 +93,12 @@ Measured on 2026-12-13, after the Crystal-only cleanup:
 
 Two things worth reading from that:
 
-- **Nothing fails at `TRANSPILE`.** The emitted code is usually syntactically
-  valid Crystal. It fails to *type-check*, because Ruby's core API and Crystal's
-  diverge in names and in types (`String#include?` vs `includes?`, `Integer` vs
-  `Int`, Ruby's `[]` slice with two arguments, nil unions).
+- **Nothing fails at `TRANSPILE`.** Translation never aborts on a construct it
+  doesn't understand, so the emitted code is syntactically valid Crystal. It
+  fails to *type-check*, because Ruby's core API and Crystal's diverge in names
+  and in types (`String#include?` vs `includes?`, `Integer` vs `Int`, Ruby's
+  `[]` slice with two arguments, nil unions). Partial translation is the point:
+  the approximation is emitted, marked, and can be triaged.
 - **The first passing case is `240_string_length_multibyte`**, which pins
   `String#length` → `String#size` across ASCII, Latin-1, CJK and emoji. It is
   the only mapping implemented so far, and it exists to prove the loop works

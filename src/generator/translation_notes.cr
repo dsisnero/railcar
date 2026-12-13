@@ -1,0 +1,186 @@
+# Translation notes: the record of everything we could not translate faithfully.
+#
+# The transpiler never aborts on a construct it doesn't understand. It emits the
+# best approximation it can, and records a note describing what was lost. Those
+# notes are rendered into the generated Crystal as comments, so a human reading
+# the output can see exactly which lines are suspect and why.
+#
+#   # TODO(railcar T020 CaseNode) app/x.rb:12:3 -- case/when has no Crystal
+#   #   equivalent; branches emitted as sequential expressions, so every branch
+#   #   may execute
+#
+# Marker codes are derived from the Prism node type id (stable across Prism
+# releases, since that numbering is part of the serialization format), so the
+# same construct always carries the same code and `grep T020` finds every one.
+#
+# Notes are process-wide and reset per translation unit.
+
+require "compiler/crystal/syntax"
+
+module Railcar
+  module Notes
+    # What one untranslatable construct looked like and what we did instead.
+    record Note,
+      code : String,
+      node_type : String,
+      file : String,
+      line : Int32,
+      column : Int32,
+      reason : String do
+      def marker : String
+        "#{code} #{node_type}"
+      end
+
+      def render(indent : String = "") : String
+        "#{indent}# TODO(railcar #{marker}) #{file}:#{line}:#{column} -- #{reason}"
+      end
+    end
+
+    # Why a construct has no faithful translation, and what the emitter does
+    # instead. Keys are Prism node type names. Anything absent falls back to
+    # DEFAULT_REASON, which is still actionable ("implement a handler").
+    REASONS = {
+      "AliasMethodNode"           => "aliasing has no Crystal equivalent that preserves Ruby's dynamic dispatch; the alias was skipped",
+      "AndNode"                   => "emitted as a plain && expression; Ruby's short-circuit value semantics may differ at the edges",
+      "ArrayPatternNode"          => "array pattern matching is not lowered yet; the pattern was emitted as a bare list",
+      "BeginNode"                 => "begin/rescue/ensure not lowered yet; the body was emitted without its exception handling, so errors will propagate",
+      "BlockArgumentNode"         => "block-pass argument (&:sym) is not lowered yet; the argument was dropped",
+      "CaseMatchNode"             => "pattern matching (case/in) is not lowered yet; patterns were emitted as sequential expressions",
+      "CaseNode"                  => "case/when has no Crystal equivalent yet; branches were emitted as sequential expressions, so EVERY branch may execute",
+      "ClassVariableReadNode"     => "class variables have no direct Crystal equivalent; emitted as a constant reference",
+      "ClassVariableWriteNode"    => "class variables have no direct Crystal equivalent; emitted as a constant assignment",
+      "ConstantWriteNode"         => "constant assignment is not lowered yet; the value was emitted without its binding",
+      "DefinedNode"               => "defined? is a runtime reflection primitive with no Crystal equivalent; emitted as nil",
+      "EnsureNode"                => "ensure clause dropped; cleanup will not run",
+      "ForNode"                   => "for-loops not lowered yet; emitted as its children",
+      "GlobalVariableReadNode"    => "global variables are not modelled; emitted as a bare identifier",
+      "HashPatternNode"           => "hash pattern matching is not lowered yet; the pattern was emitted as a bare list",
+      "ImplicitNode"              => "implicit node in a pattern; emitted as its children",
+      "InNode"                    => "case/in branches are not lowered yet; the clause was emitted as a sequential expression",
+      "IndexOperatorWriteNode"    => "indexed operator assignment (h[k] += v) not lowered yet; emitted without the read-modify-write",
+      "IndexOrWriteNode"          => "indexed or-assignment (h[k] ||= v) not lowered yet; emitted without the nil guard",
+      "InstanceVariableOperatorWriteNode" => "instance variable operator assignment not lowered yet; emitted without the read-modify-write",
+      "LocalVariableAndWriteNode" => "&&= assignment not lowered yet; emitted without the nil guard",
+      "LocalVariableOrWriteNode"  => "||= assignment not lowered yet; emitted without the nil guard, so the value is assigned unconditionally",
+      "LocalVariableTargetNode"   => "multiple/pattern assignment target is not lowered yet; the binding was dropped",
+      "MatchPredicateNode"        => "pattern match predicate (in?) not lowered yet; emitted as nil",
+      "MatchRequiredNode"         => "pattern match assertion (=>) not lowered yet; emitted as nil",
+      "ModuleNode"                => "module declarations are not lowered yet; the body was emitted at top level",
+      "MultiTargetNode"           => "multiple assignment target is not lowered yet; the binding was dropped",
+      "MultiWriteNode"            => "multiple assignment not lowered yet; the value was emitted without the bindings",
+      "NextNode"                  => "next with a value, or inside a nested expression, is not lowered yet",
+      "NumberedReferenceReadNode" => "regex capture globals ($1) are not lowered yet; emitted as a bare identifier",
+      "OrNode"                    => "emitted as a plain || expression; Ruby's short-circuit value semantics may differ at the edges",
+      "RangeNode"                 => "ranges have no direct Crystal equivalent in this position; the endpoints were emitted separately, losing the range",
+      "RegularExpressionNode"     => "regex literals are not lowered yet; the pattern was emitted as a string",
+      "RescueNode"                => "rescue clause dropped; the exception will propagate",
+      "RetryNode"                 => "retry has no Crystal equivalent; emitted as a no-op",
+      "ReturnNode"                => "return inside a block is not lowered yet; Ruby's non-local return is not preserved",
+      "SplatNode"                 => "splat in this position is not lowered yet; arguments were emitted without their spread",
+      "SuperNode"                 => "super with explicit arguments is not lowered yet; emitted as children",
+      "ForwardingSuperNode"       => "bare super is not lowered yet; parent method will not be called",
+      "UnlessNode"                => "unless not lowered yet; condition and body were emitted as separate expressions so the body always runs",
+      "UntilNode"                 => "until not lowered yet; condition and body were emitted as separate expressions",
+      "WhileNode"                 => "while not lowered yet; condition and body were emitted as separate expressions",
+      "WhenNode"                  => "when-clause emitted without its condition",
+      "YieldNode"                 => "yield is not lowered yet; emitted as a call to the block parameter",
+    }
+
+    DEFAULT_REASON = "no handler implemented for this node type; emitted its children as a sequence"
+
+    def self.reason_for(node_type : String) : String
+      REASONS[node_type]? || DEFAULT_REASON
+    end
+
+    # Prism node type name => numeric id, for building the stable marker code.
+    NODE_TYPE_IDS = begin
+      ids = {} of String => Int32
+      Prism::NodeType.each { |member| ids[member.to_s] = member.value.to_i }
+      ids
+    end
+
+    def self.code_for(node_type : String) : String
+      if id = NODE_TYPE_IDS[node_type]?
+        "T%03d" % id
+      else
+        "T???"
+      end
+    end
+
+    # --- Registry ---
+
+    # Notes collected during the current translation, in discovery order.
+    @@notes = [] of Note
+
+    # Crystal AST node (by object id) => the note that applies to it. Used by
+    # the comment emitter to place each marker next to the code it describes.
+    @@by_node = {} of UInt64 => Array(Note)
+
+    def self.reset : Nil
+      @@notes.clear
+      @@by_node.clear
+    end
+
+    def self.all : Array(Note)
+      @@notes
+    end
+
+    def self.empty? : Bool
+      @@notes.empty?
+    end
+
+    def self.record(node_type : String, file : String, line : Int32, column : Int32) : Note
+      note = Note.new(
+        code: code_for(node_type),
+        node_type: node_type,
+        file: file.empty? ? "<unknown>" : file,
+        line: line,
+        column: column,
+        reason: reason_for(node_type),
+      )
+      @@notes << note
+      note
+    end
+
+    # Attach a note to the Crystal node emitted in its place, so the emitter
+    # can put the comment right above it.
+    #
+    # Tags go on the first concrete (non-Expressions) node: transformer passes
+    # flatten nested Expressions by splicing their children into the parent,
+    # which discards the wrapper object and any note attached to it.
+    def self.tag(crystal_node : Crystal::ASTNode, note : Note) : Nil
+      target = anchor_for(crystal_node)
+      key = target.object_id
+      (@@by_node[key] ||= [] of Note) << note
+    end
+
+    private def self.anchor_for(node : Crystal::ASTNode) : Crystal::ASTNode
+      current = node
+      32.times do
+        break unless current.is_a?(Crystal::Expressions)
+        first = current.expressions.find { |e| !e.is_a?(Crystal::Nop) }
+        break unless first
+        current = first
+      end
+      current
+    end
+
+    def self.notes_for(crystal_node : Crystal::ASTNode) : Array(Note)
+      @@by_node[crystal_node.object_id]? || [] of Note
+    end
+
+    # One entry per distinct marker, ordered by frequency. This is the triage
+    # list: fix from the top.
+    def self.summary : Array({String, String, Int32, String})
+      counts = Hash(String, {String, Int32, String}).new
+      @@notes.each do |n|
+        key = n.marker
+        existing = counts[key]?
+        counts[key] = {n.node_type, (existing.try(&.[1]) || 0) + 1, n.reason}
+      end
+      counts.map { |marker, (node_type, count, reason)|
+        {marker, node_type, count, reason}
+      }.sort_by { |e| -e[2] }
+    end
+  end
+end

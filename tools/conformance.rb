@@ -119,7 +119,9 @@ def evaluate(case_path)
     return Result.new(name: name, stage: :TRANSPILE, detail: src + err)
   end
 
-  degraded = err.scan(/^  (\w+): (\d+)$/).to_h { |k, v| [k, v.to_i] }
+  # `railcar --emit --stats` prints one line per distinct marker:
+  #   T025 CaseNode: 3 -- case/when has no Crystal equivalent yet; ...
+  degraded = err.scan(/^  (T\d{3} \w+): (\d+)/).to_h { |k, v| [k, v.to_i] }
 
   # 2. COMPILE
   err, binary = compile(src)
@@ -159,17 +161,18 @@ workers = Array.new([OPTIONS[:jobs], cases.size].min) do
 end
 workers.each(&:join)
 
-# Aggregate degraded node types across the corpus: this is the syntax-coverage
-# scoreboard, independent of whether the emitted code happens to compile.
+# Aggregate untranslated constructs across the corpus: the triage list,
+# independent of whether the emitted code happens to compile. Translation
+# never aborts, so this is the only measure of what was approximated.
 degraded_total = Hash.new(0)
 results.each { |r| (r.degraded || {}).each { |k, v| degraded_total[k] += v } }
 
 if OPTIONS[:stats_only]
-  puts "Degraded Prism node types across #{results.size} cases:"
+  puts "Untranslated constructs across #{results.size} cases:"
   if degraded_total.empty?
     puts "  (none)"
   else
-    degraded_total.sort_by { |_, v| -v }.each { |k, v| puts format("  %-34s %d", k, v) }
+    degraded_total.sort_by { |_, v| -v }.each { |k, v| puts format("  %-30s %d", k, v) }
   end
   exit 0
 end
@@ -197,8 +200,8 @@ if counts[:PASS] != results.size
 end
 
 unless degraded_total.empty?
-  puts "Degraded node types (translator fell back to a lossy path):"
-  degraded_total.sort_by { |_, v| -v }.each { |k, v| puts format("  %-34s %d", k, v) }
+  puts "Untranslated constructs (marked inline as TODO(railcar ...)):"
+  degraded_total.sort_by { |_, v| -v }.each { |k, v| puts format("  %-30s %d", k, v) }
   puts
 end
 

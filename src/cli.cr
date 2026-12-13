@@ -3,6 +3,7 @@ require "./generator/rbs_generator"
 require "./generator/source_parser"
 require "./generator/prism_translator"
 require "./filters/ruby_methods"
+require "./generator/comment_emitter"
 require "compiler/crystal/formatter"
 
 # Ensure Crystal stdlib is findable at runtime for semantic analysis.
@@ -15,10 +16,12 @@ end
 # Single-file mode: translate one Ruby file to Crystal on stdout.
 #
 #   railcar --emit file.rb          # Crystal source on stdout
-#   railcar --emit file.rb --stats  # also report degraded node types
+#   railcar --emit file.rb --stats  # also print the triage list on stderr
 #
-# This is the entry point the conformance harness uses, and the most
-# direct way to see what the transpiler does with a piece of Ruby.
+# Translation never aborts on a construct it does not understand: the output
+# is always produced, and every approximation is marked inline with a
+# TODO(railcar ...) comment. This is the entry point the conformance harness
+# uses, and the most direct way to see what the transpiler does with a file.
 if idx = ARGV.index("--emit")
   path = ARGV[idx + 1]?
   unless path && File.exists?(path)
@@ -27,25 +30,33 @@ if idx = ARGV.index("--emit")
   end
 
   source = File.read(path)
-  begin
+  Railcar::Notes.reset
+
+  crystal = begin
     ast = Railcar::PrismTranslator.translate(source, path)
+    # Crystal-target Ruby compatibility renames (e.g. .length -> .size).
+    ast = ast.transform(Railcar::RubyMethods.new)
+    Railcar::Comments.emit(ast)
   rescue ex
+    # Unparseable input is the one case with nothing to emit. Record it so the
+    # caller still learns what happened, and produce a compilable stub.
     STDERR.puts "railcar: parse failed: #{ex.message}"
-    exit 2
+    STDERR.puts "railcar: emitting a stub for #{path}"
+    "# railcar: could not parse #{path}\n# #{ex.message.try(&.gsub('\n', ' '))}\n"
   end
 
-  # Crystal-target Ruby compatibility renames (e.g. .length -> .size).
-  ast = ast.transform(Railcar::RubyMethods.new)
-
-  crystal = ast.to_s
   crystal = (Crystal.format(crystal) rescue crystal)
   print crystal
   print "\n" unless crystal.ends_with?('\n')
 
-  if ARGV.includes?("--stats") && !Railcar::PrismTranslator.unhandled.empty?
-    STDERR.puts "railcar: degraded node types:"
-    Railcar::PrismTranslator.unhandled.to_a.sort_by { |_, n| -n }.each do |name, count|
-      STDERR.puts "  #{name}: #{count}"
+  if ARGV.includes?("--stats")
+    if Railcar::Notes.empty?
+      STDERR.puts "railcar: fully translated (no approximations)"
+    else
+      STDERR.puts "railcar: #{Railcar::Notes.all.size} untranslated construct(s):"
+      Railcar::Notes.summary.each do |marker, _node_type, count, reason|
+        STDERR.puts "  #{marker}: #{count} -- #{reason}"
+      end
     end
   end
   exit 0

@@ -43,9 +43,11 @@ Two things work today:
    file to Crystal on stdout. This is the entry point the conformance suite uses.
 
 General Ruby does not work yet, and it is not close. The current translator
-models 31 of Prism's 151 node types; the rest are silently degraded. That
-silence is the real problem, so the first piece of infrastructure added here is
-a harness that turns it into a measurement.
+models 31 of Prism's 151 node types. The rest are approximated rather than
+refused: every untranslated construct is emitted best-effort with a
+`TODO(railcar T025 CaseNode)` marker naming what it was, where, why, and what
+replaced it. Partial translation plus a visible triage list is more useful than
+refusing to emit anything.
 
 ## Conformance
 
@@ -126,8 +128,11 @@ make conformance    # Ruby → Crystal conformance suite
 ## Roadmap
 
 1. Land the conformance harness and a baseline number. *(done — 1/25)*
-2. Complete the Prism → Crystal translation for the ~120 missing node types,
-   and make any remaining degradation a hard error instead of silent output.
+2. Keep translating rather than failing: every construct that can't be lowered
+   yet is emitted best-effort and marked inline. *(done — see
+   [conformance/README.md](conformance/README.md))* Then burn down the marker
+   list from the top, starting with `RangeNode`, `LocalVariableTargetNode`,
+   `CaseNode`/`WhenNode`, `BeginNode`/`RescueNode`, `ModuleNode`, `YieldNode`.
 3. Build the `ruby_compat` layer for the Ruby core API that Crystal spells
    differently or lacks.
 4. Add the dynamic tier for metaprogramming, in `conformance/dynamic/`.
