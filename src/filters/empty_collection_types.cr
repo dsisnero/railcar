@@ -69,8 +69,10 @@ module Railcar
         node.values.each { |v| collect(v) }
       when Crystal::Assign
         record_pending(node.target, node.value)
-        note_local_type(node.target, node.value)
+        # Walk the value before inferring it: `@xs = items.map { |i| row = f(i);
+        # row }` only has a type once `row` has been collected.
         collect(node.value)
+        note_local_type(node.target, node.value)
       when Crystal::OpAssign
         record_append(node.target, node.value)
         collect(node.value)
@@ -107,10 +109,19 @@ module Railcar
     # Follow local type propagation: `cell = Cell.new(...)` means a later
     # `@cells << cell` has a known element type.
     private def note_local_type(target : Crystal::ASTNode, value : Crystal::ASTNode) : Nil
-      return unless target.is_a?(Crystal::Var)
       return if empty_collection?(value)
+
+      key = case target
+            when Crystal::Var
+              {@scope, target.name}
+            when Crystal::InstanceVar
+              {0_u64, target.name}
+            else
+              return
+            end
+
       if type = infer_type(value)
-        @evidence[{@scope, target.as(Crystal::Var).name}] ||= type
+        @evidence[key] ||= type
       end
     end
 
@@ -136,11 +147,15 @@ module Railcar
     end
 
     private def record_call(node : Crystal::Call) : Nil
-      return unless APPENDERS.includes?(node.name)
-      return unless node.args.size == 1
       obj = node.obj
       return unless obj
-      record_append(obj, node.args[0])
+
+      if APPENDERS.includes?(node.name) && node.args.size == 1
+        record_append(obj, node.args[0])
+      elsif node.name == "[]=" && node.args.size == 2
+        # `xs[i] = value` is a hash or array write; the value gives the type.
+        record_append(obj, node.args[1])
+      end
     end
 
     private def record_append(obj : Crystal::ASTNode, value : Crystal::ASTNode) : Nil
@@ -228,6 +243,14 @@ module Railcar
       end
 
       case node.name
+      # map/collect return an Array of whatever the block returns.
+      when "map", "collect", "flat_map"
+        if block = node.block
+          if inner = infer_type(tail(block.body))
+            return "Array(#{inner})"
+          end
+        end
+        return nil
       # Arithmetic on a numeric literal is almost always numeric. A wrong guess
       # fails loudly at compile time rather than silently, because Crystal
       # rejects the literal type at the assignment.
@@ -246,6 +269,18 @@ module Railcar
         # Last resort: what this method was observed to return.
         @returns[node.name]?
       end
+    end
+
+    # The value of a block or method body is its last expression, so `map` over
+    # a multi-statement block infers from the final one.
+    private def tail(node : Crystal::ASTNode) : Crystal::ASTNode
+      current = node
+      while current.is_a?(Crystal::Expressions)
+        expressions = current.as(Crystal::Expressions).expressions
+        break if expressions.empty?
+        current = expressions.last
+      end
+      current
     end
 
     private def numeric_type(node : Crystal::Call) : String?

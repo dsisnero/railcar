@@ -17,6 +17,8 @@
 
 require "compiler/crystal/syntax"
 require "../generator/observation_types"
+require "../generator/prelude"
+require "../generator/translation_notes"
 
 module Railcar
   class ApplyObservations < Crystal::Transformer
@@ -71,6 +73,16 @@ module Railcar
 
         arg.restriction = type_expression(type)
         annotate_default(arg, type)
+
+        # Keep every erasure countable: a fallback should be the exception, and
+        # a rising count is the signal that inference is not carrying its weight.
+        if type.includes?(Railcar::Prelude::ANY)
+          loc = method.location
+          file = loc.try(&.filename).try(&.to_s) || ""
+          note = Notes.record("TypeFallback", file,
+            loc.try(&.line_number) || 0, loc.try(&.column_number) || 0)
+          Notes.tag(arg, note)
+        end
       end
     end
 
@@ -85,15 +97,37 @@ module Railcar
       case default
       when Crystal::ArrayLiteral
         return unless default.elements.empty?
-        return unless base.starts_with?("Array(") && base.ends_with?(")")
-        default.of = type_expression(base.byte_slice(6, base.bytesize - 7))
+        return unless member = first_container(base, "Array")
+        inner = member.byte_slice(6, member.bytesize - 7)
+        default.of = type_expression(inner)
       when Crystal::HashLiteral
         return unless default.entries.empty?
-        return unless base.starts_with?("Hash(") && base.ends_with?(")")
-        inner = base.byte_slice(5, base.bytesize - 6)
+        return unless member = first_container(base, "Hash")
+        inner = member.byte_slice(5, member.bytesize - 6)
         key, _sep, value = inner.partition(", ")
         default.of = Crystal::HashLiteral::Entry.new(type_expression(key), type_expression(value))
       end
+    end
+
+    # The first `Name(...)` member of a type expression. A union restriction
+    # still needs one concrete type for the default literal, and any member
+    # satisfies the union. Parenthesis matching, because unions nest inside
+    # generic arguments.
+    private def first_container(type : String, name : String) : String?
+      index = type.index("#{name}(")
+      return nil unless index
+
+      depth = 0
+      position = index + name.size
+      while position < type.bytesize
+        case type.byte_at(position).unsafe_chr
+        when '(' then depth += 1
+        when ')' then depth -= 1
+        end
+        return type.byte_slice(index, position - index + 1).to_s if depth == 0
+        position += 1
+      end
+      nil
     end
 
     private def type_expression(type : String) : Crystal::ASTNode

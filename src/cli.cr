@@ -6,6 +6,7 @@ require "./filters/ruby_methods"
 require "./filters/empty_collection_types"
 require "./filters/apply_observations"
 require "./generator/observation_types"
+require "./generator/prelude"
 require "./generator/comment_emitter"
 require "compiler/crystal/formatter"
 
@@ -54,13 +55,16 @@ if idx = ARGV.index("--emit")
     # Observed parameter types, before literal inference so the annotations can
     # feed it. Then Ruby's untyped collections get their element type.
     observed_returns = {} of String => String
+    observed_classes = Set(String).new
     if path = observations_path
       observations = Railcar::ObservationTypes.load(path)
       ast = ast.transform(Railcar::ApplyObservations.new(observations))
       observed_returns = observations.returns
+      observed_classes = observations.observed_classes
     end
     ast = Railcar::EmptyCollectionTypes.apply(ast, observed_returns)
-    Railcar::Comments.emit(ast)
+    source = Railcar::Comments.emit(ast)
+    Railcar::Prelude.inject(source, observed_classes)
   rescue ex
     # Unparseable input is the one case with nothing to emit. Record it so the
     # caller still learns what happened, and produce a compilable stub.

@@ -29,6 +29,20 @@ module Railcar
     # receiver's type is often unknown, and a name is still useful evidence.
     getter returns : Hash(String, String)
 
+    # Every non-scalar class the run produced, used to build the Any union.
+    getter observed_classes = Set(String).new
+
+    # Name of the fallback type used when a container has no element evidence.
+    #
+    # It has to be a closed union: Crystal arrays and hashes are invariant, so
+    # `Array(Int32)` is not an `Array(Any)` and a recursive alias is rejected.
+    # `Object` cannot be a generic argument either. A union of what was actually
+    # observed is the only thing that both compiles and stays honest.
+    ANY = "Railcar::Any"
+
+    # Did any produced type fall back to Any?
+    getter used_any = false
+
     def self.load(path : String) : ObservationTypes
       new(JSON.parse(File.read(path)))
     end
@@ -51,7 +65,7 @@ module Railcar
           returns = data.as_h["returns"]?.try(&.as_h?)
 
           if returns
-            if type = self.class.crystal_type(returns["type"])
+            if type = crystal_type(returns["type"])
               existing = @returns[method_name]?
               @returns[method_name] = existing ? merge(method_name, existing, type) : type
             end
@@ -61,7 +75,7 @@ module Railcar
           converted = {} of String => String
           params.each do |param_name, info|
             next unless info.as_h.has_key?("type")
-            if type = self.class.crystal_type(info.as_h["type"])
+            if type = crystal_type(info.as_h["type"])
               converted[param_name] = type
             end
           end
@@ -81,9 +95,20 @@ module Railcar
 
     # Convert one observation descriptor into a Crystal type expression, or nil
     # when it has no Crystal equivalent.
-    def self.crystal_type(node : JSON::Any) : String?
+    def crystal_type(node : JSON::Any) : String?
       if text = node.as_s?
-        return scalar_type(text)
+        # A bare container means the observer saw only empty collections, so
+        # there is no key or value evidence. Fall back rather than guess.
+        case text
+        when "Hash"
+          @used_any = true
+          return "Hash(Symbol, #{ANY})"
+        when "Array"
+          @used_any = true
+          return "Array(#{ANY})"
+        else
+          return scalar_type(text)
+        end
       end
 
       if items = node.as_a?
@@ -114,7 +139,7 @@ module Railcar
     # Hash(Symbol, Int32 | String), not Hash(Symbol, Int32) | Hash(Symbol, String).
     # Both are true, but only the first is usable: the union inside the type
     # arguments captures "these are the values it holds".
-    private def self.container_union(items : Array(JSON::Any)) : String?
+    def container_union(items : Array(JSON::Any)) : String?
       hashes = items.select { |i| i.as_h?.try { |h| h["class"]?.try(&.as_s?) == "Hash" } }
       arrays = items.select { |i| i.as_h?.try { |h| h["class"]?.try(&.as_s?) == "Array" } }
       others = items - hashes - arrays
@@ -154,7 +179,7 @@ module Railcar
       union(parts)
     end
 
-    private def self.union(types : Array(String)) : String?
+    private def union(types : Array(String)) : String?
       unique = types.uniq
       return nil if unique.empty?
       unique.size == 1 ? unique.first : unique.join(" | ")
@@ -171,10 +196,11 @@ module Railcar
       "NilClass"    => "Nil",
     }
 
-    private def self.scalar_type(name : String) : String?
+    private def scalar_type(name : String) : String?
       return SCALARS[name]? if SCALARS.has_key?(name)
       # Depth-limited containers have no Crystal spelling; drop them.
       return nil if name == "Hash" || name == "Array"
+      @observed_classes << name
       name
     end
   end
