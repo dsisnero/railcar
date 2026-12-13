@@ -149,10 +149,27 @@ def project(gem, dir)
   # Requires are matched ignoring underscores: builder/xmlmarkup => xml_markup.rb
   by_key = rel.to_h { |r| [r.sub(/\.rb$/, "").downcase.delete("_"), r] }
 
+  # Which file defines each constant. Crystal requires a module to be defined
+  # *before* it is included (Ruby does not care about declaration order), so
+  # include/extend edges have to participate in the ordering, not just requires.
+  definers = {}
+  rel.each do |r|
+    File.read(File.join(lib, r)).scan(/^\s*(?:module|class)\s+([A-Z]\w*)/).flatten.each do |name|
+      definers[name] = r
+    end
+  end
+
   deps = {}
   rel.each do |r|
-    requires = File.read(File.join(lib, r)).scan(/^\s*require\s+["']([^"']+)["']/).flatten
-    deps[r] = requires.filter_map { |t| by_key[t.downcase.delete("_")] }
+    text = File.read(File.join(lib, r))
+    requires = text.scan(/^\s*require\s+["']([^"']+)["']/).flatten
+    includes = text.scan(/^\s*(?:include|extend)\s+([A-Z]\w*)/).flatten
+    edges = requires.filter_map { |t| by_key[t.downcase.delete("_")] }
+    includes.each do |name|
+      owner = definers[name]
+      edges << owner if owner && owner != r
+    end
+    deps[r] = edges.uniq
   end
 
   out = File.join(ROOT, "build", "corpus", gem[:name])
@@ -169,6 +186,14 @@ def project(gem, dir)
     notes += stderr.scan(/^  T\d{3}/).size
     parts << stdout.lines.reject { |l| l.strip.start_with?("require") }.join
   end
+
+  # Every emitted file injects the Railcar::Any alias when it needs it, so the
+  # concatenation would redefine it. Keep the first definition, drop the rest.
+  alias_line = parts.flat_map(&:lines).find { |l| l.start_with?("alias Railcar::Any") }
+  parts = parts.map do |part|
+    part.lines.reject { |l| l.start_with?("alias Railcar::Any") }.join
+  end
+  parts.unshift("#{alias_line}\n") if alias_line
 
   src = File.join(out, "amalgamated.cr")
   File.write(src, parts.join("\n"))

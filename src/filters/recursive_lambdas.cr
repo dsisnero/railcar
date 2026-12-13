@@ -22,12 +22,21 @@
 # expression list are rewritten too.
 
 require "compiler/crystal/syntax"
+require "./types"
+require "../generator/translation_notes"
+require "../generator/prelude"
 
 module Railcar
   class RecursiveLambdas < Crystal::Transformer
     def transform(node : Crystal::Expressions) : Crystal::ASTNode
       statements = [] of Crystal::ASTNode
       nullable = [] of String
+
+      # Argument types at the lambda's own call sites. This is the sound
+      # source: the caller knows what it passes, even when the parameter does
+      # not say. Gathered before rewriting so the shapes are still original.
+      call_sites = {} of String => Array(Array(String?))
+      node.expressions.each { |statement| gather_calls(statement, call_sites) }
 
       node.expressions.each do |statement|
         if (assign = statement.as?(Crystal::Assign)) &&
@@ -38,6 +47,7 @@ module Railcar
           # Declare first, assign second: that is what makes the self-reference
           # legal. The proc body then reads it through `not_nil!`.
           proc.def.body = rewrite_references(proc.def.body, [name])
+          annotate_params(name, proc, call_sites[name]? || [] of Array(String?))
           statements << Crystal::Assign.new(Crystal::Var.new(name), Crystal::NilLiteral.new)
           statements << Crystal::Assign.new(Crystal::Var.new(name), proc)
           next
@@ -49,6 +59,68 @@ module Railcar
       end
 
       Crystal::Expressions.new(statements)
+    end
+
+    # Types for each Proc parameter, cheapest source first:
+    #   1. the call sites -- sound, since the caller passes concrete types
+    #   2. how the body uses it -- a heuristic, but usually decisive
+    #   3. Int32 -- a marked default, because Crystal refuses an untyped Proc
+    #      parameter and stopping here would help nothing
+    private def annotate_params(name : String, proc : Crystal::ProcLiteral,
+                                sites : Array(Array(String?))) : Nil
+      proc.def.args.each_with_index do |arg, index|
+        next unless arg.restriction.nil?
+        next if arg.name.empty?
+
+        type = call_site_type(sites, index) ||
+               Types.hints_for(arg.name, proc.def.body) ||
+               default_param_type(arg, proc, index)
+
+        arg.restriction = Crystal::Parser.parse(type).as(Crystal::ASTNode)
+      end
+    end
+
+    private def call_site_type(sites : Array(Array(String?)), index : Int32) : String?
+      types = sites.compact_map { |args| args[index]? }.uniq
+      types.size == 1 ? types.first : nil
+    end
+
+    # Int32 is the safest guess for the arithmetic-and-index parameters Ruby
+    # lambdas usually take, and it is marked so it stays countable.
+    private def default_param_type(arg : Crystal::Arg, proc : Crystal::ProcLiteral,
+                                   index : Int32) : String
+      loc = proc.location
+      file = loc.try(&.filename).try(&.to_s) || ""
+      note = Notes.record("ProcParameterType", file,
+        loc.try(&.line_number) || 0, loc.try(&.column_number) || 0)
+      Notes.tag(arg, note)
+      "Int32"
+    end
+
+    private def gather_calls(node : Crystal::ASTNode?, into : Hash(String, Array(Array(String?)))) : Nil
+      return unless node
+
+      case node
+      when Crystal::Call
+        call = node
+        if call.obj.is_a?(Crystal::Var) &&
+           (call.name == "call" || call.name == "[]") &&
+           !call.args.empty?
+          name = call.obj.as(Crystal::Var).name
+          (into[name] ||= [] of Array(String?)) << call.args.map { |a| Types.infer(a) }
+        end
+        gather_calls(call.obj, into)
+        call.args.each { |a| gather_calls(a, into) }
+        gather_calls(call.block.try(&.body), into)
+      when Crystal::Expressions
+        node.expressions.each { |e| gather_calls(e, into) }
+      when Crystal::Assign
+        gather_calls(node.value, into)
+      when Crystal::If, Crystal::Unless
+        gather_calls(node.then, into); gather_calls(node.else, into)
+      when Crystal::Block
+        gather_calls(node.body, into)
+      end
     end
 
     # Ruby spells a lambda two ways, and only one of them is a ProcLiteral by

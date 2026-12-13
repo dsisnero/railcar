@@ -31,7 +31,7 @@ module Railcar
       members = SCALARS.dup
       observed_classes.each do |name|
         next if SCALARS.includes?(name)
-        next if name == "Hash" || name == "Array"
+        next if name == "Hash" || name == "Array" || name == "Object"
         members << name unless members.includes?(name)
       end
 

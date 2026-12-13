@@ -86,6 +86,8 @@ module Railcar
       "YieldNode"                 => "yield is not lowered yet; emitted as a call to the block parameter",
       # Not a Prism construct: emitted by a lowering pass rather than the
       # translator, so it carries the synthetic code T000.
+      "TopLevelInclude"           => "top-level include/extend mixes methods into main; Crystal only allows include inside a class or module, so it was dropped",
+      "ProcParameterType"         => "Proc parameter has no type in the source and none could be inferred from call sites or usage; defaulted to Int32, which is only correct for integer parameters",
       "TypeFallback"              => "no type evidence at the call sites; fell back to Railcar::Any, which erases type information wherever this container is used",
       "EmptyCollectionLiteral"    => "empty collection literal with no inferable element type; Crystal needs [] of T, so this will not compile until a value is appended or the type is annotated",
     }

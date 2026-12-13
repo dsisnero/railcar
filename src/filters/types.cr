@@ -1,0 +1,125 @@
+# Syntax-only type inference shared by lowering passes.
+#
+# Deliberately shallow: only expressions whose Crystal type follows from the
+# shape of the code. Anything else returns nil, and the caller decides what to
+# do about it. This is the common vocabulary, not a type system.
+#
+# Used by the recursive-lambda lowering to type Proc parameters, which Ruby
+# leaves untyped and Crystal rejects.
+
+require "compiler/crystal/syntax"
+
+module Railcar
+  module Types
+    ARITHMETIC = %w[+ - * / % **]
+    COMPARISON = %w[< <= > >= == != ===]
+    STRINGY = %w[upcase downcase strip lstrip rstrip capitalize reverse
+                 chomp sub gsub split chars include? start_with? end_with?]
+
+    def self.number_type(node : Crystal::NumberLiteral) : String
+      raw = node.value
+      (raw.includes?('.') || raw.includes?('e') || raw.includes?('E')) ? "Float64" : "Int32"
+    end
+
+    # Best-effort type of an expression, or nil.
+    def self.infer(node : Crystal::ASTNode?) : String?
+      return nil unless node
+
+      case node
+      when Crystal::StringLiteral, Crystal::StringInterpolation then "String"
+      when Crystal::SymbolLiteral                              then "Symbol"
+      when Crystal::BoolLiteral                                then "Bool"
+      when Crystal::NilLiteral                                 then "Nil"
+      when Crystal::NumberLiteral                              then number_type(node)
+      when Crystal::Path                                       then node.names.last
+      when Crystal::ArrayLiteral
+        elements = node.elements.compact_map { |e| infer(e) }.uniq
+        elements.size == 1 ? "Array(#{elements.first})" : nil
+      when Crystal::Call
+        infer_call(node)
+      end
+    end
+
+    private def self.infer_call(node : Crystal::Call) : String?
+      # Foo.new => Foo
+      if node.name == "new" && (obj = node.obj).is_a?(Crystal::Path)
+        return obj.as(Crystal::Path).names.last
+      end
+
+      case node.name
+      when "to_s"    then "String"
+      when "to_i"    then "Int32"
+      when "to_f"    then "Float64"
+      when "to_sym"  then "Symbol"
+      when "abs"     then infer(node.obj)
+      when "round", "ceil", "floor" then infer(node.obj)
+      when "+", "-", "*", "/", "%", "**"
+        operands = [] of Crystal::ASTNode
+        operands << node.obj.not_nil! if node.obj
+        operands.concat(node.args)
+        literals = operands.select(Crystal::NumberLiteral)
+        if literals.any? { |l| number_type(l) == "Float64" }
+          "Float64"
+        elsif !literals.empty?
+          "Int32"
+        end
+      else
+        nil
+      end
+    end
+
+    # Hints gathered from how a value is used, for when no call site says.
+    # Returns a type only when every hint agrees, so it never contradicts.
+    def self.hints_for(name : String, body : Crystal::ASTNode?) : String?
+      hints = [] of String
+      scan_hints(body, name, hints)
+      unique = hints.uniq
+      unique.size == 1 ? unique.first : nil
+    end
+
+    private def self.scan_hints(node : Crystal::ASTNode?, name : String, hints : Array(String)) : Nil
+      return unless node
+
+      case node
+      when Crystal::StringInterpolation
+        # Anything interpolated is stringified, so it is weak evidence; only
+        # recorded when nothing stronger appears.
+        node.expressions.each do |e|
+          hints << "String" if e.is_a?(Crystal::Var) && e.as(Crystal::Var).name == name
+          scan_hints(e, name, hints)
+        end
+      when Crystal::Call
+        call = node
+        if call.obj.is_a?(Crystal::Var) && call.obj.as(Crystal::Var).name == name
+          if ARITHMETIC.includes?(call.name) || COMPARISON.includes?(call.name)
+            argument = Types.infer(call.args.first?)
+            hints << (argument || "Int32")
+          elsif STRINGY.includes?(call.name)
+            hints << "String"
+          end
+        end
+        # A parameter used as an index is an integer.
+        if call.name == "[]" && call.args.any? { |a| a.is_a?(Crystal::Var) && a.as(Crystal::Var).name == name }
+          hints << "Int32"
+        end
+        scan_hints(call.obj, name, hints)
+        call.args.each { |a| scan_hints(a, name, hints) }
+        scan_hints(call.block.try(&.body), name, hints)
+      when Crystal::Expressions
+        node.expressions.each { |e| scan_hints(e, name, hints) }
+      when Crystal::Assign
+        scan_hints(node.value, name, hints)
+      when Crystal::If, Crystal::Unless
+        scan_hints(node.cond, name, hints)
+        scan_hints(node.then, name, hints)
+        scan_hints(node.else, name, hints)
+      when Crystal::ArrayLiteral
+        node.elements.each { |e| scan_hints(e, name, hints) }
+      when Crystal::HashLiteral
+        node.entries.each { |e| scan_hints(e.key, name, hints); scan_hints(e.value, name, hints) }
+      when Crystal::Block
+        scan_hints(node.body, name, hints)
+      end
+    end
+  end
+end
