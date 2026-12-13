@@ -89,6 +89,12 @@ module Railcar
       @types["#{class_name}##{method_name}"]?
     end
 
+    # The first declared parameter's observed type. Used for attribute writers,
+    # where the interesting fact is simply what callers pass in.
+    def first_param_type(class_name : String, method_name : String) : String?
+      self[class_name, method_name].try(&.values.first?)
+    end
+
     def empty? : Bool
       @types.empty?
     end

@@ -10,6 +10,7 @@ require "./filters/forwardable"
 require "./filters/module_functions"
 require "./filters/keyword_arguments"
 require "./filters/argument_casts"
+require "./filters/attribute_types"
 require "./filters/nil_stripping"
 require "./filters/unsupported_stubs"
 require "./filters/empty_collection_types"
@@ -100,6 +101,7 @@ if idx = ARGV.index("--emit")
     if path = observations_path
       observations = Railcar::ObservationTypes.load(path)
       ast = ast.transform(Railcar::ApplyObservations.new(observations))
+      ast = ast.transform(Railcar::AttributeTypes.new(observations))
       observed_returns = observations.returns
       observed_classes = observations.observed_classes
     end

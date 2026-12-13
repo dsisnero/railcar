@@ -42,10 +42,7 @@ module Railcar
       "end_with?"   => "ends_with?",
     }
 
-    ATTRIBUTES = %w[attr_reader attr_accessor attr_writer]
-
     def transform(node : Crystal::Call) : Crystal::ASTNode
-      attribute = ATTRIBUTES.includes?(node.name)
       if replacement = RENAMES[node.name]?
         node.name = replacement
       end
@@ -56,18 +53,6 @@ module Railcar
         Crystal::NamedArgument.new(na.name, na.value.transform(self)).as(Crystal::NamedArgument)
       })
       node.block = node.block.try(&.transform(self).as(Crystal::Block))
-
-      # Crystal's property/getter macros declare the instance variable but do
-      # not type it: the type has to be inferable from an assignment somewhere.
-      # A class that only ever assigns through the setter leaves it
-      # unprovable, so every attribute translation is flagged for review.
-      if attribute
-        loc = node.location
-        file = loc.try(&.filename).try(&.to_s) || ""
-        note = Notes.record("AttributeType", file,
-          loc.try(&.line_number) || 0, loc.try(&.column_number) || 0)
-        Notes.tag(node, note)
-      end
 
       node
     end
