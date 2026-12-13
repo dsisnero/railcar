@@ -7,6 +7,8 @@ require "./filters/empty_collection_types"
 require "./filters/apply_observations"
 require "./generator/observation_types"
 require "./generator/prelude"
+require "./generator/type_inference"
+require "json"
 require "./generator/comment_emitter"
 require "compiler/crystal/formatter"
 
@@ -15,6 +17,27 @@ require "compiler/crystal/formatter"
 CRYSTAL_STDLIB_PATH = {{ env("CRYSTAL_STDLIB") || "" }}
 unless CRYSTAL_STDLIB_PATH.empty?
   ENV["CRYSTAL_PATH"] ||= "lib:#{CRYSTAL_STDLIB_PATH}"
+end
+
+# Semantic inference mode: read Crystal source and report the types Crystal
+# infers for it. This is the feedback half of the two-pass loop -- see
+# src/generator/type_inference.cr.
+if idx = ARGV.index("--infer")
+  path = ARGV[idx + 1]?
+  unless path && File.exists?(path)
+    STDERR.puts "railcar --infer: no such file: #{path.inspect}"
+    exit 1
+  end
+
+  result = Railcar::TypeInference.run(File.read(path), path)
+  if error = result.error
+    STDERR.puts "railcar: semantic analysis failed: #{error.lines.first?}"
+    exit 2
+  end
+
+  puts JSON.build(indent: 2) { |json| result.types.to_json(json) }
+  STDERR.puts "railcar: resolved #{result.size} type(s) across #{result.types.size} method(s)"
+  exit 0
 end
 
 # Single-file mode: translate one Ruby file to Crystal on stdout.
