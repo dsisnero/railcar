@@ -294,6 +294,80 @@ module Prism
     property value : Float64 = 0.0
   end
 
+  class AndNode < Node
+    property left : Node = GenericNode.new(0)
+    property right : Node = GenericNode.new(0)
+
+    def children : Array(Node)
+      [left, right]
+    end
+  end
+
+  class OrNode < Node
+    property left : Node = GenericNode.new(0)
+    property right : Node = GenericNode.new(0)
+
+    def children : Array(Node)
+      [left, right]
+    end
+  end
+
+  class UnlessNode < Node
+    property predicate : Node = GenericNode.new(0)
+    property statements : Node? = nil
+    property else_clause : Node? = nil
+
+    def children : Array(Node)
+      result = [predicate]
+      result << statements.not_nil! if statements
+      result << else_clause.not_nil! if else_clause
+      result
+    end
+  end
+
+  class ReturnNode < Node
+    property arguments : Node? = nil
+
+    def children : Array(Node)
+      arguments ? [arguments.not_nil!] : [] of Node
+    end
+  end
+
+  class ModuleNode < Node
+    property constant_path : Node = GenericNode.new(0)
+    property body : Node? = nil
+
+    def children : Array(Node)
+      body ? [constant_path, body.not_nil!] : [constant_path]
+    end
+  end
+
+  class ConstantWriteNode < Node
+    property name : String = ""
+    property value : Node = GenericNode.new(0)
+
+    def children : Array(Node)
+      [value]
+    end
+  end
+
+  class RangeNode < Node
+    property left : Node? = nil
+    property right : Node? = nil
+
+    # Byte span of the ".." / "..." operator. Prism has no explicit exclusive
+    # flag, so the translator reads the operator text to tell them apart.
+    property operator_start : UInt32 = 0
+    property operator_length : UInt32 = 0
+
+    def children : Array(Node)
+      result = [] of Node
+      result << left.not_nil! if left
+      result << right.not_nil! if right
+      result
+    end
+  end
+
   class ArrayNode < Node
     property elements : Array(Node) = [] of Node
 

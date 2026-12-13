@@ -38,12 +38,12 @@ describe "translation notes" do
   end
 
   it "places the marker inline, above the code it describes" do
-    out = translate_with_marks("x = 1\nunless x > 5\n  puts 1\nend\n")
+    out = translate_with_marks("x = 1\nwhile x < 5\n  x += 1\nend\n")
     lines = out.lines
-    idx = lines.index { |l| l.includes?("TODO(railcar T146 UnlessNode)") }
+    idx = lines.index { |l| l.includes?("TODO(railcar T149 WhileNode)") }
     idx.should_not be_nil
     # The marker must precede the condition it degraded, not trail the file.
-    lines[(idx.not_nil! + 1)..].join.should contain("x > 5")
+    lines[(idx.not_nil! + 1)..].join.should contain("x < 5")
   end
 
   it "summarises every distinct marker once in the file header" do

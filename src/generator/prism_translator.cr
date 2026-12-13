@@ -226,6 +226,27 @@ module Railcar
         # Standalone AssocNode shouldn't appear, but handle gracefully
         locate(Crystal::Expressions.new([translate(node.key), translate(node.value_node)]), node)
 
+      when Prism::AndNode
+        locate(Crystal::And.new(translate(node.left), translate(node.right)), node)
+
+      when Prism::OrNode
+        locate(Crystal::Or.new(translate(node.left), translate(node.right)), node)
+
+      when Prism::UnlessNode
+        cond = translate(node.predicate)
+        then_body = node.statements ? translate(node.statements.not_nil!) : Crystal::Nop.new
+        else_body = node.else_clause ? translate(node.else_clause.not_nil!) : nil
+        locate(Crystal::Unless.new(cond, then_body, else_body), node)
+
+      when Prism::ReturnNode
+        locate(Crystal::Return.new(translate_return_arguments(node.arguments)), node)
+
+      when Prism::RangeNode
+        from = node.left ? translate(node.left.not_nil!) : Crystal::NilLiteral.new
+        to = node.right ? translate(node.right.not_nil!) : Crystal::NilLiteral.new
+        exclusive = source_slice(node.operator_start, node.operator_length).starts_with?("...")
+        locate(Crystal::RangeLiteral.new(from, to, exclusive), node)
+
       # --- Control flow ---
       when Prism::IfNode
         cond = translate(node.condition)
@@ -244,6 +265,14 @@ module Railcar
 
       when Prism::ElseNode
         node.body ? translate(node.body.not_nil!) : Crystal::Nop.new
+
+      when Prism::ModuleNode
+        body = node.body ? translate(node.body.not_nil!) : Crystal::Nop.new
+        locate(Crystal::ModuleDef.new(constant_path_for(node.constant_path), body: body), node)
+
+      when Prism::ConstantWriteNode
+        target = locate(Crystal::Path.new(node.name), node)
+        locate(Crystal::Assign.new(target, translate(node.value)), node)
 
       # --- Containers ---
       when Prism::ParenthesesNode
@@ -294,6 +323,17 @@ module Railcar
     # --- Call translation ---
 
     private def translate_call(node : Prism::CallNode) : Crystal::ASTNode
+      # require/require_relative with a literal path is a top-level directive in
+      # Crystal, not a method call. Emitting it as Crystal::Require keeps the
+      # syntax (and the formatter) from turning it into `require("x")`.
+      if node.name.in?("require", "require_relative") && node.receiver.nil? && node.block.nil?
+        args = node.arg_nodes
+        if args.size == 1 && (str = args[0]).is_a?(Prism::StringNode)
+          require_node = Crystal::Require.new(str.as(Prism::StringNode).value)
+          return locate(require_node, node)
+        end
+      end
+
       receiver = node.receiver ? translate(node.receiver.not_nil!) : nil
       args = node.arg_nodes.map { |a| translate(a) }
 
@@ -339,6 +379,38 @@ module Railcar
     private def is_keyword_hash?(node : Prism::CallNode) : Bool
       args = node.arg_nodes
       !args.empty? && args.last.is_a?(Prism::KeywordHashNode)
+    end
+
+    # ReturnNode wraps its arguments in an ArgumentsNode; Crystal::Return takes
+    # a single expression, so multiple values become a tuple-ish Expressions.
+    private def translate_return_arguments(arguments : Prism::Node?) : Crystal::ASTNode?
+      return nil unless arguments
+      case arguments
+      when Prism::ArgumentsNode
+        args = arguments.arguments
+        return nil if args.empty?
+        return translate(args[0]) if args.size == 1
+        Crystal::Expressions.new(args.map { |a| translate(a) })
+      else
+        translate(arguments)
+      end
+    end
+
+    private def constant_path_for(node : Prism::Node) : Crystal::Path
+      case node
+      when Prism::ConstantReadNode
+        Crystal::Path.new(node.name)
+      when Prism::ConstantPathNode
+        Crystal::Path.new(node.full_path.split("::"))
+      else
+        Crystal::Path.new("Anonymous")
+      end
+    end
+
+    private def source_slice(start : UInt32, length : UInt32) : String
+      return "" if length == 0
+      return "" if start.to_i64 + length.to_i64 > @source.bytesize
+      @source.byte_slice(start, length)
     end
 
     # --- Hash translation ---

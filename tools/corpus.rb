@@ -89,6 +89,71 @@ def census(gem, dir)
   { gem: gem, files: files.size, clean: clean, counts: counts }
 end
 
+# --- project mode -------------------------------------------------------
+#
+# Translating a gem means more than translating its files individually: the
+# results have to link up. Rather than mirror the tree and rewrite requires
+# (gem require paths don't match filenames -- `builder/xmlmarkup` lives in
+# xml_markup.rb), the files are concatenated in require order with the require
+# lines stripped. One file in, one file out, no path mapping.
+#
+# This stops at COMPILE. Executing additionally needs an entry point and a
+# driver that compares against Ruby, which only makes sense once a gem builds.
+def topsort(nodes, deps)
+  order = []
+  seen = {}
+  visit = lambda do |n|
+    return if seen[n]
+    seen[n] = true
+    (deps[n] || []).each { |d| visit.call(d) }
+    order << n
+  end
+  nodes.each { |n| visit.call(n) }
+  order
+end
+
+def project(gem, dir)
+  lib = File.join(dir, "lib")
+  files = Dir.glob(File.join(lib, "**", "*.rb")).sort
+  return { gem: gem, files: 0, status: "no lib files" } if files.empty?
+
+  rel = files.map { |f| f.sub("#{lib}/", "") }
+  # Requires are matched ignoring underscores: builder/xmlmarkup => xml_markup.rb
+  by_key = rel.to_h { |r| [r.sub(/\.rb$/, "").downcase.delete("_"), r] }
+
+  deps = {}
+  rel.each do |r|
+    requires = File.read(File.join(lib, r)).scan(/^\s*require\s+["']([^"']+)["']/).flatten
+    deps[r] = requires.filter_map { |t| by_key[t.downcase.delete("_")] }
+  end
+
+  out = File.join(ROOT, "build", "corpus", gem[:name])
+  FileUtils.rm_rf(out)
+  FileUtils.mkdir_p(out)
+
+  parts = []
+  notes = 0
+  topsort(rel, deps).each do |r|
+    stdout, stderr, status = Open3.capture3(RAILCAR, "--emit", File.join(lib, r))
+    next unless status.success?
+    notes += stderr.scan(/^  T\d{3}/).size
+    parts << stdout.lines.reject { |l| l.strip.start_with?("require") }.join
+  end
+
+  src = File.join(out, "amalgamated.cr")
+  File.write(src, parts.join("\n"))
+  File.write(File.join(out, "compile.log"), "")
+
+  _o, err, status = Open3.capture3("crystal", "build", "--no-debug", "-o",
+                                   File.join(out, "app"), src, chdir: out)
+  File.write(File.join(out, "compile.log"), err)
+
+  errors = err.lines.grep(/Error:/).map(&:strip).uniq
+  { gem: gem, files: parts.size, notes: notes,
+    status: status.success? ? "COMPILES" : "compile error",
+    error: errors.first, error_count: errors.size }
+end
+
 command = ARGV[0] || "all"
 only    = ARGV[1]
 
@@ -98,6 +163,17 @@ selected = only ? GEMS.select { |g| g[:name] == only } : GEMS
 abort "unknown gem #{only.inspect}; known: #{GEMS.map { |g| g[:name] }.join(", ")}" if selected.empty?
 
 selected.each { |g| fetch(g) } if %w[fetch all].include?(command)
+
+if command == "run"
+  selected.each do |g|
+    dir = File.join(CORPUS, "#{g[:name]}-#{g[:version]}")
+    r = project(g, dir)
+    puts format("%-16s %3d files  %s", r[:gem][:name], r[:files], r[:status])
+    puts "  #{r[:error]}" if r[:error]
+    puts "  (full log: build/corpus/#{g[:name]}/)" if r[:log] && !r[:error].nil?
+  end
+  exit 0
+end
 
 if %w[census all].include?(command)
   results = selected.map { |g| census(g, File.join(CORPUS, "#{g[:name]}-#{g[:version]}")) }.compact

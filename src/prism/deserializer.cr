@@ -165,6 +165,12 @@ module Prism
         skip_optional_location # opening_loc
         skip_optional_location # closing_loc
         node
+      when 4 # AndNode: node, node, location
+        node = AndNode.new
+        node.left = read_node
+        node.right = read_node
+        skip_location
+        node
       when 8 # AssocNode: node, node, location?
         node = AssocNode.new
         node.key = read_node
@@ -228,6 +234,13 @@ module Prism
         node.elements = read_node_array
         skip_location # closing_loc
         node
+      when 44 # ConstantWriteNode: constant, location, node, location
+        node = ConstantWriteNode.new
+        node.name = read_constant
+        skip_location
+        node.value = read_node
+        skip_location
+        node
       when 54 # FloatNode: double
         node = FloatNode.new
         node.value = read_double
@@ -239,6 +252,43 @@ module Prism
       when 90 # KeywordHashNode: node[]
         node = KeywordHashNode.new
         node.elements = read_node_array
+        node
+      when 104 # ModuleNode: constant[], location, node, node?, location, constant
+        node = ModuleNode.new
+        read_constant_array # locals
+        skip_location      # module_keyword_loc
+        node.constant_path = read_node
+        node.body = read_optional_node
+        skip_location      # end_keyword_loc
+        read_varuint       # name constant id
+        node
+      when 114 # OrNode: node, node, location
+        node = OrNode.new
+        node.left = read_node
+        node.right = read_node
+        skip_location
+        node
+      when 122 # RangeNode: node?, node?, location
+        node = RangeNode.new
+        node.left = read_optional_node
+        node.right = read_optional_node
+        start, length = read_location_span
+        node.operator_start = start
+        node.operator_length = length
+        node
+      when 132 # ReturnNode: location, node?
+        node = ReturnNode.new
+        skip_location
+        node.arguments = read_optional_node
+        node
+      when 146 # UnlessNode: location, node, location?, node?, node?, location?
+        node = UnlessNode.new
+        skip_location      # keyword_loc
+        node.predicate = read_node
+        skip_optional_location # then_keyword_loc
+        node.statements = read_optional_node
+        node.else_clause = read_optional_node
+        skip_optional_location # end_keyword_loc
         node
       when 108 # NilNode: (no fields)
         NilNode.new
@@ -511,6 +561,10 @@ module Prism
       else
         read_node
       end
+    end
+
+    private def read_location_span : {UInt32, UInt32}
+      {read_varuint, read_varuint}
     end
 
     private def skip_location
