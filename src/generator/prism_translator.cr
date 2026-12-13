@@ -79,10 +79,28 @@ module Railcar
         translate(node.statements)
 
       when Prism::StatementsNode
-        if node.body.size == 1
-          translate(node.body[0])
+        # Ruby's `private` on its own line toggles visibility for everything
+        # after it. Crystal's `private` is a per-definition modifier, so a bare
+        # `private` line is not even valid syntax there. Track it and apply it
+        # to the definitions that follow.
+        visibility : Crystal::Visibility? = nil
+        translated = node.body.map do |statement|
+          if (mode = bare_visibility(statement))
+            visibility = mode
+            Crystal::Nop.new.as(Crystal::ASTNode)
+          else
+            result = translate(statement)
+            if visibility && result.is_a?(Crystal::Def)
+              result.visibility = visibility.not_nil!
+            end
+            result
+          end
+        end
+
+        if translated.size == 1
+          translated[0]
         else
-          locate(Crystal::Expressions.new(node.body.map { |s| translate(s) }), node)
+          locate(Crystal::Expressions.new(translated), node)
         end
 
       # --- Classes and methods ---
@@ -581,6 +599,19 @@ module Railcar
     end
 
     # --- Parameter translation ---
+
+    # A bare `private` / `protected` / `public` statement, which is a visibility
+    # toggle rather than a call.
+    private def bare_visibility(node : Prism::Node) : Crystal::Visibility?
+      return unless node.is_a?(Prism::CallNode)
+      call = node.as(Prism::CallNode)
+      return unless call.receiver.nil? && call.arg_nodes.empty? && call.block.nil?
+      case call.name
+      when "private"   then Crystal::Visibility::Private
+      when "protected" then Crystal::Visibility::Protected
+      when "public"    then Crystal::Visibility::Public
+      end
+    end
 
     # Build a Crystal parameter list from a Prism ParametersNode.
     #

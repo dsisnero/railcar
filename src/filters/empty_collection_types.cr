@@ -23,6 +23,7 @@
 
 require "compiler/crystal/syntax"
 require "../generator/translation_notes"
+require "../generator/prelude"
 
 module Railcar
   class EmptyCollectionTypes
@@ -35,7 +36,57 @@ module Railcar
       pass = new(returns)
       pass.collect(ast)
       pass.apply_types
+      # Anything still bare has no assignment context at all (a call argument,
+      # a return value). Give it the placeholder so the program compiles; the
+      # semantic pass is what turns these into real types.
+      pass.fill_remaining(ast)
       ast
+    end
+
+    # Last-resort sweep: every empty literal still without a type becomes Any.
+    def fill_remaining(node : Crystal::ASTNode?) : Nil
+      return unless node
+
+      case node
+      when Crystal::ArrayLiteral
+        if node.elements.empty? && node.of.nil?
+          node.of = Crystal::Parser.parse(Railcar::Prelude::ANY).as(Crystal::ASTNode)
+          note_fallback(node)
+        end
+        node.elements.each { |e| fill_remaining(e) }
+      when Crystal::HashLiteral
+        if node.entries.empty? && node.of.nil?
+          any = Railcar::Prelude::ANY
+          node.of = Crystal::HashLiteral::Entry.new(
+            Crystal::Path.new("Symbol"), Crystal::Parser.parse(any).as(Crystal::ASTNode))
+          note_fallback(node)
+        end
+        node.entries.each { |e| fill_remaining(e.key); fill_remaining(e.value) }
+      when Crystal::Expressions                                then node.expressions.each { |e| fill_remaining(e) }
+      when Crystal::Def                                        then fill_remaining(node.body)
+      when Crystal::ClassDef, Crystal::ModuleDef               then fill_remaining(node.body)
+      when Crystal::Assign                                     then fill_remaining(node.value)
+      when Crystal::OpAssign                                   then fill_remaining(node.value)
+      when Crystal::MultiAssign                                then node.values.each { |v| fill_remaining(v) }
+      when Crystal::If, Crystal::Unless                        then fill_remaining(node.then); fill_remaining(node.else)
+      when Crystal::While, Crystal::Until                      then fill_remaining(node.body)
+      when Crystal::Block                                      then fill_remaining(node.body)
+      when Crystal::StringInterpolation                        then node.expressions.each { |e| fill_remaining(e) }
+      when Crystal::Return                                     then fill_remaining(node.exp)
+      when Crystal::Yield                                      then node.exps.each { |e| fill_remaining(e) }
+      when Crystal::Call
+        fill_remaining(node.obj)
+        node.args.each { |a| fill_remaining(a) }
+        node.named_args.try &.each { |na| fill_remaining(na.value) }
+        fill_remaining(node.block.try &.body)
+      end
+    end
+
+    private def note_fallback(node : Crystal::ASTNode) : Nil
+      loc = node.location
+      file = loc.try(&.filename).try(&.to_s) || ""
+      Notes.record("EmptyCollectionLiteral", file,
+        loc.try(&.line_number) || 0, loc.try(&.column_number) || 0)
     end
 
     def initialize(@returns : Hash(String, String) = {} of String => String)
@@ -316,12 +367,17 @@ module Railcar
     def apply_types : Nil
       @pending.each do |pending|
         type = @evidence[{pending.scope, pending.name}]?
+
+        # No evidence anywhere. Emit the Any placeholder rather than a bare
+        # literal, so the program still compiles and Crystal's semantic phase
+        # can be run over it to read the real type back (see --infer).
         unless type
           loc = pending.literal.location
           file = loc.try(&.filename).try(&.to_s) || ""
           Notes.record("EmptyCollectionLiteral", file,
             loc.try(&.line_number) || 0, loc.try(&.column_number) || 0)
-          next
+          type = pending.literal.is_a?(Crystal::HashLiteral) ?
+            "Hash(Symbol, #{Railcar::Prelude::ANY})" : "Array(#{Railcar::Prelude::ANY})"
         end
 
         # Evidence inherited from a parameter annotation is a whole container
