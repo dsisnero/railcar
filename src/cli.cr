@@ -53,10 +53,13 @@ if idx = ARGV.index("--emit")
     ast = ast.transform(Railcar::RubyMethods.new)
     # Observed parameter types, before literal inference so the annotations can
     # feed it. Then Ruby's untyped collections get their element type.
+    observed_returns = {} of String => String
     if path = observations_path
-      ast = ast.transform(Railcar::ApplyObservations.new(Railcar::ObservationTypes.load(path)))
+      observations = Railcar::ObservationTypes.load(path)
+      ast = ast.transform(Railcar::ApplyObservations.new(observations))
+      observed_returns = observations.returns
     end
-    ast = Railcar::EmptyCollectionTypes.apply(ast)
+    ast = Railcar::EmptyCollectionTypes.apply(ast, observed_returns)
     Railcar::Comments.emit(ast)
   rescue ex
     # Unparseable input is the one case with nothing to emit. Record it so the

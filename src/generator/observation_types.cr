@@ -25,17 +25,41 @@ module Railcar
     # {"Class#method" => {"param" => "Crystal type expression"}}
     getter types : Hash(String, Hash(String, String))
 
+    # Method name => observed return type. Keyed by name alone because the
+    # receiver's type is often unknown, and a name is still useful evidence.
+    getter returns : Hash(String, String)
+
     def self.load(path : String) : ObservationTypes
       new(JSON.parse(File.read(path)))
     end
 
+    # Two classes can define a method of the same name with different return
+    # types; the union is the honest answer when the receiver is unknown.
+    private def merge(name : String, a : String, b : String) : String
+      return a if a == b
+      parts = (a.split(" | ") + b.split(" | ")).uniq
+      parts.join(" | ")
+    end
+
     def initialize(@raw : JSON::Any)
       @types = {} of String => Hash(String, String)
+      @returns = {} of String => String
 
       @raw.as_h.each do |class_name, methods|
-        methods.as_h.each do |method_name, params|
+        methods.as_h.each do |method_name, data|
+          params = data.as_h["params"]?.try(&.as_h?)
+          returns = data.as_h["returns"]?.try(&.as_h?)
+
+          if returns
+            if type = self.class.crystal_type(returns["type"])
+              existing = @returns[method_name]?
+              @returns[method_name] = existing ? merge(method_name, existing, type) : type
+            end
+          end
+
+          next unless params
           converted = {} of String => String
-          params.as_h.each do |param_name, info|
+          params.each do |param_name, info|
             next unless info.as_h.has_key?("type")
             if type = self.class.crystal_type(info.as_h["type"])
               converted[param_name] = type

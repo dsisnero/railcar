@@ -101,12 +101,17 @@ def union_types(a, b)
   values.size == 1 ? values.first : values
 end
 
-# {class => {method => {param => [type, count]}}}
-observed = Hash.new { |h, k| h[k] = Hash.new { |h2, k2| h2[k2] = Hash.new { |h3, k3| h3[k3] = { type: nil, count: 0 } } } }
+# {class => {method => {params: {param => {type:, count:}}, returns: {type:, count:}}}}
+observed = Hash.new do |h, k|
+  h[k] = Hash.new do |h2, k2|
+    h2[k2] = { params: Hash.new { |h3, k3| h3[k3] = { type: nil, count: 0 } },
+               returns: { type: nil, count: 0 } }
+  end
+end
 
 KINDS = %i[req opt keyreq key].freeze
 
-trace = TracePoint.new(:call) do |tp|
+trace = TracePoint.new(:call, :return) do |tp|
   klass = tp.defined_class
   next if klass.nil?
   name = klass.to_s
@@ -123,24 +128,46 @@ trace = TracePoint.new(:call) do |tp|
       next
     end
 
-    slot = observed[name][tp.method_id.to_s][param.to_s]
+    slot = observed[name][tp.method_id.to_s][:params][param.to_s]
     slot[:type] = union_types(slot[:type], observe_type(value, OPTIONS[:depth]))
     slot[:count] += 1
   end
 end
 
+# Return types: needed wherever a method's result flows into an untyped
+# position, e.g. `if x then something else [] end` -- the empty branch takes
+# its type from the other one, which is whatever the call returns.
+return_trace = TracePoint.new(:return) do |tp|
+  klass = tp.defined_class
+  next if klass.nil?
+  name = klass.to_s
+  next if OPTIONS[:prefix] && !name.start_with?(OPTIONS[:prefix])
+
+  slot = observed[name][tp.method_id.to_s][:returns]
+  slot[:type] = union_types(slot[:type], observe_type(tp.return_value, OPTIONS[:depth]))
+  slot[:count] += 1
+end
+
 trace.enable
+return_trace.enable
 begin
   load File.expand_path(OPTIONS[:driver])
 rescue SystemExit
   # A test suite exiting is still a successful observation run.
 ensure
   trace.disable
+  return_trace.disable
 end
 
 result = observed.each_with_object({}) do |(klass, methods), acc|
-  acc[klass] = methods.each_with_object({}) do |(method, params), m|
-    m[method] = params.transform_values { |v| { "type" => v[:type], "observations" => v[:count] } }
+  acc[klass] = methods.each_with_object({}) do |(method, data), m|
+    params = data[:params].transform_values do |v|
+      { "type" => v[:type], "observations" => v[:count] }
+    end
+    returns = data[:returns][:count].zero? ? nil : {
+      "type" => data[:returns][:type], "observations" => data[:returns][:count],
+    }
+    m[method] = { "params" => params, "returns" => returns }.compact
   end
 end
 

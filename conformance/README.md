@@ -147,6 +147,28 @@ untyped where Crystal is not. The recurring shapes are
 Those are type-inference problems, not missing syntax. Syntax coverage has
 moved far faster than execution because of it.
 
+### Types from running the code
+
+`tools/observe.rb` runs a gem's own test suite under `TracePoint` and records
+what each parameter received and what each method returned. `--observations`
+feeds that to the transpiler, which attaches the types as Crystal parameter
+restrictions and uses them as evidence for empty collections:
+
+```crystal
+def initialize(options)
+# becomes
+def initialize(options : Hash(Symbol, Int32 | String | Symbol) | Nil = nil)
+```
+
+Nothing standard does this: `rbs prototype rb` is static and everything is
+`untyped`; `rbs prototype runtime` loads the code but only introspects arity;
+TypeProf infers from call sites but is static, and 0.31.1 is inert on Ruby 4.0.
+
+The remaining inference gap is a parameter observed *only* as an empty
+container. `Style#initialize(options)` was called 298 times, always with `{}`,
+so there is no key or value evidence and a bare `Hash` has no Crystal spelling.
+Inference cannot close that; it needs a fallback value type.
+
 Corpus census (652 files, 174 translating cleanly):
 
 ```

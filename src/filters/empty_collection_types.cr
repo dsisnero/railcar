@@ -31,14 +31,14 @@ module Railcar
 
     record Pending, literal : Crystal::ASTNode, scope : UInt64, name : String
 
-    def self.apply(ast : Crystal::ASTNode) : Crystal::ASTNode
-      pass = new
+    def self.apply(ast : Crystal::ASTNode, returns : Hash(String, String) = {} of String => String) : Crystal::ASTNode
+      pass = new(returns)
       pass.collect(ast)
       pass.apply_types
       ast
     end
 
-    def initialize
+    def initialize(@returns : Hash(String, String) = {} of String => String)
       @pending = [] of Pending
       # {scope, name} => element (or value) type
       @evidence = {} of {UInt64, String} => String
@@ -87,6 +87,7 @@ module Railcar
       when Crystal::ClassDef, Crystal::ModuleDef
         collect(node.body)
       when Crystal::If, Crystal::Unless
+        balance_branches(node.then, node.else)
         collect(node.cond); collect(node.then); collect(node.else)
       when Crystal::While, Crystal::Until
         collect(node.cond); collect(node.body)
@@ -155,6 +156,33 @@ module Railcar
       end
     end
 
+    # `if cond then call else [] end` -- the empty branch is whatever the other
+    # branch is. Without this, an empty literal with no assignment target has no
+    # context at all, and Crystal refuses it.
+    private def balance_branches(a : Crystal::ASTNode, b : Crystal::ASTNode) : Nil
+      if empty_collection?(a) && (type = infer_type(b))
+        annotate(a, type)
+      elsif empty_collection?(b) && (type = infer_type(a))
+        annotate(b, type)
+      end
+    end
+
+    private def annotate(literal : Crystal::ASTNode, type : String) : Nil
+      base = type.ends_with?(" | Nil") ? type.byte_slice(0, type.bytesize - 6) : type
+      case literal
+      when Crystal::ArrayLiteral
+        element = base.starts_with?("Array(") && base.ends_with?(")") ?
+          base.byte_slice(6, base.bytesize - 7) : base
+        literal.of = type_node(element)
+      when Crystal::HashLiteral
+        if base.starts_with?("Hash(") && base.ends_with?(")")
+          inner = base.byte_slice(5, base.bytesize - 6)
+          key, _sep, value = inner.partition(", ")
+          literal.of = Crystal::HashLiteral::Entry.new(type_node(key), type_node(value))
+        end
+      end
+    end
+
     private def empty_collection?(node : Crystal::ASTNode) : Bool
       case node
       when Crystal::ArrayLiteral then node.elements.empty?
@@ -214,6 +242,9 @@ module Railcar
       when "upcase", "downcase", "strip", "capitalize",
            "reverse", "ljust", "rjust", "center", "chomp"
         "String"
+      else
+        # Last resort: what this method was observed to return.
+        @returns[node.name]?
       end
     end
 
