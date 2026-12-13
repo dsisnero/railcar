@@ -336,6 +336,16 @@ module Prism
     property name : String = ""
   end
 
+  # `class << self` -- a block of class-level definitions.
+  class SingletonClassNode < Node
+    property expression : Node = GenericNode.new(0)
+    property body : Node? = nil
+
+    def children : Array(Node)
+      body ? [expression, body.not_nil!] : [expression]
+    end
+  end
+
   class ForwardingSuperNode < Node
     property block : Node? = nil
 

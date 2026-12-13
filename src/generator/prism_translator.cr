@@ -283,6 +283,14 @@ module Railcar
       when Prism::ElseNode
         node.body ? translate(node.body.not_nil!) : Crystal::Nop.new
 
+      # `class << self` has no Crystal form, but its meaning for a port is
+      # "these are class methods". The body is emitted with every definition
+      # given a `self` receiver, which is how Crystal spells that.
+      when Prism::SingletonClassNode
+        body = node.body ? translate(node.body.not_nil!) : Crystal::Nop.new
+        demote_to_class_methods(body)
+        locate(body, node)
+
       when Prism::ModuleNode
         body = node.body ? translate(node.body.not_nil!) : Crystal::Nop.new
         locate(Crystal::ModuleDef.new(constant_path_for(node.constant_path), body: body), node)
@@ -453,6 +461,17 @@ module Railcar
     private def is_keyword_hash?(node : Prism::CallNode) : Bool
       args = node.arg_nodes
       !args.empty? && args.last.is_a?(Prism::KeywordHashNode)
+    end
+
+    # Mark every definition in a `class << self` body as a class method.
+    private def demote_to_class_methods(node : Crystal::ASTNode) : Nil
+      case node
+      when Crystal::Expressions
+        node.expressions.each { |e| demote_to_class_methods(e) }
+      when Crystal::Def
+        node.receiver = Crystal::Var.new("self") if node.receiver.nil?
+        demote_to_class_methods(node.body)
+      end
     end
 
     # ReturnNode wraps its arguments in an ArgumentsNode; Crystal::Return takes

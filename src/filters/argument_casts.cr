@@ -1,0 +1,87 @@
+# Filter: cast call arguments to the types the callee actually declares.
+#
+# Ruby resolves argument types at runtime; Crystal does not. The recurring
+# failure is a value whose inferred type is a wide union flowing into a
+# parameter with a narrower one:
+#
+#   self.style = options.fetch(:style, {})
+#     options is Hash(Symbol, <every value shape in the program>)
+#     so fetch returns the whole union, including arrays
+#   but style= was observed only ever receiving a Hash
+#
+# Ruby is fine with this because the array branch is never taken at runtime.
+# Crystal rejects it at compile time.
+#
+# This pass inserts `.as(T)` on arguments whose callee declares a type, which
+# is a runtime-checked downcast -- the same thing Ruby does silently, but
+# loud when it is wrong. Every inserted cast is marked, because a cast is a
+# place where the port stopped proving something.
+#
+# Conservative by construction:
+#   - only methods defined in this program, so stdlib calls are untouched
+#   - only when the name maps to a single definition, so overloads are ignored
+#   - only positional arguments, and only where a restriction exists
+
+require "compiler/crystal/syntax"
+require "../generator/translation_notes"
+
+module Railcar
+  class ArgumentCasts < Crystal::Transformer
+    @signatures = {} of String => Array(String?)
+    @ambiguous = Set(String).new
+
+    def transform(node : Crystal::Expressions) : Crystal::ASTNode
+      gather(node)
+      node.expressions = node.expressions.map { |e| e.transform(self).as(Crystal::ASTNode) }
+      node
+    end
+
+    def transform(node : Crystal::Call) : Crystal::ASTNode
+      node.obj = node.obj.try(&.transform(self))
+      node.args = node.args.map(&.transform(self).as(Crystal::ASTNode))
+      node.block = node.block.try(&.transform(self).as(Crystal::Block))
+
+      signature = @signatures[node.name]?
+      return node unless signature
+      return node if @ambiguous.includes?(node.name)
+
+      node.args = node.args.map_with_index do |arg, index|
+        restriction = signature[index]?
+        next arg unless restriction
+        # Already annotated and identical? Nothing to do.
+        next arg if arg.is_a?(Crystal::Cast) && arg.as(Crystal::Cast).to.to_s == restriction
+
+        note = Notes.record("ArgumentCast", "", 0, 0)
+        cast = Crystal::Cast.new(arg, Crystal::Parser.parse(restriction).as(Crystal::ASTNode))
+        Notes.tag(cast, note)
+        cast.as(Crystal::ASTNode)
+      end
+
+      node
+    end
+
+    # name => positional parameter restrictions, from definitions in this program.
+    private def gather(node : Crystal::ASTNode?) : Nil
+      return unless node
+
+      case node
+      when Crystal::Def
+        signature = node.args.map { |arg| arg.restriction.try(&.to_s) }
+        if @signatures.has_key?(node.name)
+          # Two definitions with the same name: overload resolution is the
+          # compiler's job, so casts would be a guess. Leave it alone.
+          @ambiguous << node.name if @signatures[node.name] != signature
+        else
+          @signatures[node.name] = signature
+        end
+        gather(node.body)
+      when Crystal::Expressions
+        node.expressions.each { |e| gather(e) }
+      when Crystal::ClassDef, Crystal::ModuleDef
+        gather(node.body)
+      when Crystal::Call
+        gather(node.block.try(&.body))
+      end
+    end
+  end
+end

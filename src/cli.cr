@@ -8,6 +8,7 @@ require "./filters/top_level_includes"
 require "./filters/forwardable"
 require "./filters/module_functions"
 require "./filters/keyword_arguments"
+require "./filters/argument_casts"
 require "./filters/empty_collection_types"
 require "./filters/apply_observations"
 require "./generator/observation_types"
@@ -99,6 +100,7 @@ if idx = ARGV.index("--emit")
       observed_classes = observations.observed_classes
     end
     ast = Railcar::EmptyCollectionTypes.apply(ast, observed_returns)
+    ast = ast.transform(Railcar::ArgumentCasts.new)
     source = Railcar::Comments.emit(ast)
     Railcar::Prelude.inject(source, observed_classes)
   rescue ex

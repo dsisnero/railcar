@@ -381,6 +381,15 @@ module Prism
         skip_location
         node.arguments = read_optional_node
         node
+      when 135 # SingletonClassNode: constant[], loc, loc, node, node?, loc
+        node = SingletonClassNode.new
+        read_constant_array   # locals
+        skip_location         # class_keyword_loc
+        skip_location         # operator_loc
+        node.expression = read_node
+        node.body = read_optional_node
+        skip_location         # end_keyword_loc
+        node
       when 139 # SplatNode: location, node?
         node = SplatNode.new
         skip_location
