@@ -346,6 +346,15 @@ module Prism
     end
   end
 
+  class AliasMethodNode < Node
+    property new_name : Node = GenericNode.new(0)
+    property old_name : Node = GenericNode.new(0)
+
+    def children : Array(Node)
+      [new_name, old_name]
+    end
+  end
+
   class ClassVariableReadNode < Node
     property name : String = ""
   end

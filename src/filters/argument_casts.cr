@@ -50,6 +50,9 @@ module Railcar
         next arg unless restriction
         # Already annotated and identical? Nothing to do.
         next arg if arg.is_a?(Crystal::Cast) && arg.as(Crystal::Cast).to.to_s == restriction
+        # A splat cannot be cast: `(*args).as(T)` is not valid Crystal, and the
+        # element type is the compiler's business anyway.
+        next arg if arg.is_a?(Crystal::Splat)
 
         note = Notes.record("ArgumentCast", "", 0, 0)
         cast = Crystal::Cast.new(arg, Crystal::Parser.parse(restriction).as(Crystal::ASTNode))

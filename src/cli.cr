@@ -9,6 +9,8 @@ require "./filters/forwardable"
 require "./filters/module_functions"
 require "./filters/keyword_arguments"
 require "./filters/argument_casts"
+require "./filters/nil_stripping"
+require "./filters/unsupported_stubs"
 require "./filters/empty_collection_types"
 require "./filters/apply_observations"
 require "./generator/observation_types"
@@ -101,6 +103,8 @@ if idx = ARGV.index("--emit")
     end
     ast = Railcar::EmptyCollectionTypes.apply(ast, observed_returns)
     ast = ast.transform(Railcar::ArgumentCasts.new)
+    ast = ast.transform(Railcar::NilStripping.new)
+    ast = ast.transform(Railcar::UnsupportedStubs.new)
     source = Railcar::Comments.emit(ast)
     Railcar::Prelude.inject(source, observed_classes)
   rescue ex

@@ -165,6 +165,12 @@ module Prism
         skip_optional_location # opening_loc
         skip_optional_location # closing_loc
         node
+      when 2 # AliasMethodNode: node, node, location
+        node = AliasMethodNode.new
+        node.new_name = read_node
+        node.old_name = read_node
+        skip_location
+        node
       when 4 # AndNode: node, node, location
         node = AndNode.new
         node.left = read_node

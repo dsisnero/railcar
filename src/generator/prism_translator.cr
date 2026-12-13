@@ -291,6 +291,26 @@ module Railcar
         demote_to_class_methods(body)
         locate(body, node)
 
+      # Ruby's `alias new old`. Crystal's `alias` keyword is for *type* aliases
+      # only, so a method alias has to become a forwarding definition:
+      #
+      #   alias << add_row   =>   def <<(*args); add_row(*args); end
+      when Prism::AliasMethodNode
+        new_name = node.new_name.as?(Prism::SymbolNode)
+        old_name = node.old_name.as?(Prism::SymbolNode)
+        if new_name && old_name
+          rest = Crystal::Arg.new("__alias_args")
+          forward = Crystal::Call.new(nil, old_name.value, [
+            Crystal::Splat.new(Crystal::Var.new("__alias_args")).as(Crystal::ASTNode),
+          ])
+          locate(Crystal::Def.new(new_name.value, [rest], body: forward, splat_index: 0), node)
+        else
+          note = record_note("AliasMethodNode", node)
+          result = Crystal::Nop.new
+          Notes.tag(result, note)
+          result
+        end
+
       when Prism::ClassVariableReadNode
         locate(Crystal::ClassVar.new(node.name), node)
 
