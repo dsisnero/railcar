@@ -1,4 +1,9 @@
-PRISM_GEM := $(shell ruby -e "puts Gem::Specification.find_by_name('prism').gem_dir" 2>/dev/null)
+# Prism ships as a *default gem* on current Rubies, and a default gem has no
+# source tree to `make static` from. Override this to point at a standalone
+# prism install:
+#   gem install prism --install-dir /tmp/prismgem
+#   make PRISM_GEM=/tmp/prismgem/gems/prism-<version>
+PRISM_GEM ?= $(shell ruby -e "puts Gem::Specification.find_by_name('prism').gem_dir" 2>/dev/null)
 BUILD_DIR := build
 LIB_DIR := $(BUILD_DIR)/lib
 BLOG_URL := https://ruby2js.github.io/ruby2js/releases/demo-blog.tar.gz
@@ -7,6 +12,14 @@ all: $(BUILD_DIR)/railcar $(BUILD_DIR)/railcar-ast
 
 $(LIB_DIR)/libprism.a:
 	@if [ -z "$(PRISM_GEM)" ]; then echo "Error: prism gem not found. Install with: gem install prism"; exit 1; fi
+	@if [ ! -f "$(PRISM_GEM)/Makefile" ]; then \
+	  echo "Error: no prism sources at '$(PRISM_GEM)'."; \
+	  echo "Prism is a default gem on this Ruby, so the C library can't be built from it."; \
+	  echo "Install a standalone copy and point PRISM_GEM at it:"; \
+	  echo "  gem install prism --install-dir /tmp/prismgem"; \
+	  echo "  make PRISM_GEM=/tmp/prismgem/gems/prism-<version>"; \
+	  exit 1; \
+	fi
 	@mkdir -p $(LIB_DIR)
 	cd $(PRISM_GEM) && make static
 	cp $(PRISM_GEM)/build/libprism.a $(LIB_DIR)/
