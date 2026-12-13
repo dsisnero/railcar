@@ -117,6 +117,9 @@ module Railcar
         body = node.body ? translate(node.body.not_nil!) : Crystal::Nop.new
         receiver = node.receiver ? translate(node.receiver.not_nil!) : nil
         params = build_def_args(node.parameters)
+        if block_name = params[:block_parameter]
+          body = BodyBlock.new(block_name).transform(body)
+        end
         crystal_def = Crystal::Def.new(node.name, params[:args],
           body: body,
           receiver: receiver,
@@ -633,6 +636,20 @@ module Railcar
       end
     end
 
+    # Ruby's `&blk` is an optional block exposed as a value; Crystal's block
+    # argument is required and not a value. The common Ruby idiom is a
+    # truthiness test (`if block`, `block ? a : b`), which maps exactly onto
+    # `block_given?`.
+    class BodyBlock < Crystal::Transformer
+      def initialize(@name : String)
+      end
+
+      def transform(node : Crystal::Var) : Crystal::ASTNode
+        return Crystal::Call.new(nil, "block_given?") if node.name == @name
+        node
+      end
+    end
+
     # Build a Crystal parameter list from a Prism ParametersNode.
     #
     # Ruby and Crystal agree on required/optional/rest/keyword parameters, but
@@ -646,6 +663,7 @@ module Railcar
       splat_index : Int32? = nil
       double_splat : Crystal::Arg? = nil
       block_arg : Crystal::Arg? = nil
+      block_parameter : String? = nil
 
       case parameters
       when Prism::ParametersNode
@@ -688,12 +706,16 @@ module Railcar
           double_splat = Crystal::Arg.new(parameter_name(kr))
         end
 
-        if blk = parameters.block
-          block_arg = Crystal::Arg.new(parameter_name(blk))
+        # Ruby's &blk is optional and Crystal's declared block argument is
+        # required, so it is not emitted. References to the variable become
+        # `block_given?` instead -- see rewrite_block_parameter.
+        if parameters.block
+          block_parameter = parameter_name(parameters.block.not_nil!)
         end
       end
 
-      {args: args, splat_index: splat_index, double_splat: double_splat, block_arg: block_arg}
+      {args: args, splat_index: splat_index, double_splat: double_splat,
+       block_arg: block_arg, block_parameter: block_parameter}
     end
 
     private def parameter_name(node : Prism::Node) : String

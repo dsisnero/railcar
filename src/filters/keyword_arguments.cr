@@ -1,0 +1,91 @@
+# Filter: pass Ruby keyword arguments the way Ruby does.
+#
+# In Ruby, `Table.new(headings: [...], rows: [...])` passes a single positional
+# Hash, unless the callee declares keyword parameters. Crystal instead requires
+# named arguments to match declared parameters, so the call does not compile
+# against a method that takes `options`.
+#
+# Deciding which is which needs the callee's signature, and a call site does not
+# know it. Rather than a whole-program symbol table, this uses a local and
+# deliberately conservative rule:
+#
+#   - a call whose name is defined *in this program* with keyword parameters
+#     keeps Crystal named arguments
+#   - `new` keeps them only when some `initialize` here declares keywords
+#   - everything else gets the keywords folded into a Hash literal, which is
+#     what Ruby would have done
+#
+# The rule is per-file, so a call to a keyword-taking method in another file
+# will be folded incorrectly. That is a known limitation, and it fails loudly
+# (wrong arity) rather than silently.
+
+require "compiler/crystal/syntax"
+
+module Railcar
+  class KeywordArguments < Crystal::Transformer
+    @keyword_defs = Set(String).new
+    @initialize_keywords = false
+
+    def transform(node : Crystal::Expressions) : Crystal::ASTNode
+      @keyword_defs = Set(String).new
+      @initialize_keywords = false
+      scan(node)
+      # Recurse through the base implementation, which is what walks children
+      # for every node type.
+      node.expressions = node.expressions.map { |e| e.transform(self).as(Crystal::ASTNode) }
+      node
+    end
+
+    def transform(node : Crystal::Call) : Crystal::ASTNode
+      node.obj = node.obj.try(&.transform(self))
+      node.args = node.args.map(&.transform(self).as(Crystal::ASTNode))
+      node.block = node.block.try(&.transform(self).as(Crystal::Block))
+
+      named = node.named_args
+      return node if named.nil? || named.empty?
+      return node if accepts_named?(node.name)
+
+      # Fold into a Hash literal, which is what Ruby would have passed.
+      entries = named.not_nil!.map do |argument|
+        Crystal::HashLiteral::Entry.new(
+          Crystal::SymbolLiteral.new(argument.name),
+          argument.value)
+      end
+      node.named_args = nil
+      node.args = node.args + [Crystal::HashLiteral.new(entries).as(Crystal::ASTNode)]
+      node
+    end
+
+    private def accepts_named?(name : String) : Bool
+      return true if name == "initialize"
+      return @initialize_keywords if name == "new"
+      @keyword_defs.includes?(name)
+    end
+
+    # A definition accepts keyword parameters when it has the anonymous splat
+    # separator the translator inserts ahead of them, or when it declares a
+    # double splat.
+    private def scan(node : Crystal::ASTNode?) : Nil
+      return unless node
+
+      case node
+      when Crystal::Def
+        if (index = node.splat_index) &&
+           (index + 1) < node.args.size &&
+           node.args[index].name.empty?
+          @keyword_defs << node.name
+          @initialize_keywords = true if node.name == "initialize"
+        end
+        @keyword_defs << node.name if node.double_splat
+        @initialize_keywords = true if node.name == "initialize" && node.double_splat
+        scan(node.body)
+      when Crystal::Expressions
+        node.expressions.each { |e| scan(e) }
+      when Crystal::ClassDef, Crystal::ModuleDef
+        scan(node.body)
+      when Crystal::Call
+        scan(node.block.try(&.body))
+      end
+    end
+  end
+end
