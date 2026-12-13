@@ -5,6 +5,8 @@ require "./generator/prism_translator"
 require "./filters/ruby_methods"
 require "./filters/recursive_lambdas"
 require "./filters/top_level_includes"
+require "./filters/forwardable"
+require "./filters/module_functions"
 require "./filters/empty_collection_types"
 require "./filters/apply_observations"
 require "./generator/observation_types"
@@ -76,6 +78,8 @@ if idx = ARGV.index("--emit")
   crystal = begin
     ast = Railcar::PrismTranslator.translate(source, path)
     # A self-referential lambda has no Crystal form as written.
+    ast = ast.transform(Railcar::Forwardable.new)
+    ast = ast.transform(Railcar::ModuleFunctions.new)
     ast = ast.transform(Railcar::TopLevelIncludes.new)
     ast = ast.transform(Railcar::RecursiveLambdas.new)
     # Crystal-target Ruby compatibility renames (e.g. .length -> .size).

@@ -295,6 +295,10 @@ module Prism
         node = ConstantTargetNode.new
         node.name = read_constant
         node
+      when 58 # ForwardingSuperNode: node?
+        node = ForwardingSuperNode.new
+        node.block = read_optional_node
+        node
       when 70 # ImplicitRestNode: (no fields)
         ImplicitRestNode.new
       when 80 # InstanceVariableTargetNode: constant
@@ -381,6 +385,14 @@ module Prism
         node = SplatNode.new
         skip_location
         node.expression = read_optional_node
+        node
+      when 142 # SuperNode: location, location?, node?, location?, node?
+        node = SuperNode.new
+        skip_location          # keyword_loc
+        skip_optional_location # lparen_loc
+        node.arguments = read_optional_node
+        skip_optional_location # rparen_loc
+        node.block = read_optional_node
         node
       when 146 # UnlessNode: location, node, location?, node?, node?, location?
         node = UnlessNode.new

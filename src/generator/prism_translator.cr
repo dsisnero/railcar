@@ -288,6 +288,26 @@ module Railcar
         target = locate(Crystal::Path.new(node.name), node)
         locate(Crystal::Assign.new(target, translate(node.value)), node)
 
+      # Crystal represents `super` as a call named "super", so both forms map
+      # straight across. Dropping a bare `super` silently loses whatever the
+      # parent initializer did, which is how every ivar in a subclass ends up
+      # uninitialized.
+      when Prism::ForwardingSuperNode
+        locate(Crystal::Call.new(nil, "super"), node)
+
+      when Prism::SuperNode
+        args = case arguments = node.arguments
+               when nil
+                 [] of Crystal::ASTNode
+               when Prism::ArgumentsNode
+                 arguments.arguments.map { |a| translate(a) }
+               else
+                 [translate(arguments)]
+               end
+        call = Crystal::Call.new(nil, "super", args)
+        call.block = node.block ? translate(node.block.not_nil!).as(Crystal::Block) : nil
+        locate(call, node)
+
       when Prism::MultiWriteNode
         translate_multi_write(node)
 

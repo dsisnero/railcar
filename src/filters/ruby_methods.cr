@@ -31,6 +31,10 @@ module Railcar
     # Crystal's Hash spells that `has_key?`). Disambiguating needs the typed
     # AST, which is what the semantic layer is for.
     RENAMES = {
+      # Ruby's attribute macros have direct Crystal macro equivalents.
+      "attr_reader"   => "getter",
+      "attr_accessor" => "property",
+      "attr_writer"   => "setter",
       "length"      => "size",
       "include?"    => "includes?",
       "start_with?" => "starts_with?",

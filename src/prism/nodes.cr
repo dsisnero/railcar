@@ -336,6 +336,26 @@ module Prism
     property name : String = ""
   end
 
+  class ForwardingSuperNode < Node
+    property block : Node? = nil
+
+    def children : Array(Node)
+      block ? [block.not_nil!] : [] of Node
+    end
+  end
+
+  class SuperNode < Node
+    property arguments : Node? = nil
+    property block : Node? = nil
+
+    def children : Array(Node)
+      result = [] of Node
+      result << arguments.not_nil! if arguments
+      result << block.not_nil! if block
+      result
+    end
+  end
+
   class SplatNode < Node
     property expression : Node? = nil
 
