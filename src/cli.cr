@@ -11,6 +11,7 @@ require "./filters/require_rewriter"
 require "./filters/method_missing"
 require "./filters/constant_hoist"
 require "./filters/require_guard"
+require "./filters/struct_new"
 require "./filters/reserved_methods"
 require "./filters/conditional_arguments"
 require "./filters/conditional_types"
@@ -111,6 +112,9 @@ def transpile(source : String, path : String, observations_path : String?,
 
   # Order matters: keyword folding runs first, or it would rewrite the named
   # argument in a call that a later pass generated.
+  # Before KeywordArguments: Struct.new(keyword_init: true) must still have its
+  # named argument rather than having it folded into a positional Hash.
+  ast = ast.transform(Railcar::StructNew.new)
   ast = ast.transform(Railcar::KeywordArguments.new)
   ast = ast.transform(Railcar::Forwardable.new)
   ast = ast.transform(Railcar::ModuleFunctions.new)

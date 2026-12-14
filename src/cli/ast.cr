@@ -37,6 +37,7 @@ require "../filters/strong_params"
 require "../filters/redirect_to_response"
 require "../filters/string_append"
 require "../filters/require_guard"
+require "../filters/struct_new"
 require "../filters/class_ivars"
 require "../filters/proc_literals"
 require "../filters/block_params"
@@ -61,6 +62,7 @@ FILTERS = {
   "StrongParams"       => -> { Railcar::StrongParams.new.as(Crystal::Transformer) },
   "StringAppend"       => -> { Railcar::StringAppend.new.as(Crystal::Transformer) },
   "RequireGuard"       => -> { Railcar::RequireGuard.new.as(Crystal::Transformer) },
+  "StructNew"          => -> { Railcar::StructNew.new.as(Crystal::Transformer) },
   "ClassIvars"         => -> { Railcar::ClassIvars.new.as(Crystal::Transformer) },
   "ProcLiterals"       => -> { Railcar::ProcLiterals.new.as(Crystal::Transformer) },
   "BlockParams"        => -> { Railcar::BlockParams.new.as(Crystal::Transformer) },

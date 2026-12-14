@@ -31,6 +31,9 @@ module Railcar
     @ambiguous = Set(String).new
     # alias name => target method name, from generated forwarding definitions.
     @aliases = {} of String => String
+    # Generic type parameters of the enclosing class while gathering; a cast
+    # target of T0 at a call site is not a real type and must not be inserted.
+    @type_vars = Set(String).new
 
     def transform(node : Crystal::Expressions) : Crystal::ASTNode
       gather(node)
@@ -133,7 +136,9 @@ module Railcar
         # restrictions missed `def initialize(indent = 0)`, so callers passing a
         # union were never narrowed to Int32.
         signature = node.args.map do |arg|
-          arg.restriction.try(&.to_s) || default_type(arg.default_value)
+          restriction = arg.restriction.try(&.to_s)
+          restriction = nil if restriction && @type_vars.includes?(restriction)
+          restriction || default_type(arg.default_value)
         end
         if @signatures.has_key?(node.name)
           # Two definitions with the same name: overload resolution is the
@@ -145,7 +150,12 @@ module Railcar
         gather(node.body)
       when Crystal::Expressions
         node.expressions.each { |e| gather(e) }
-      when Crystal::ClassDef, Crystal::ModuleDef
+      when Crystal::ClassDef
+        outer = @type_vars
+        @type_vars = outer + (node.type_vars || [] of String).to_set
+        gather(node.body)
+        @type_vars = outer
+      when Crystal::ModuleDef
         gather(node.body)
       when Crystal::Call
         gather(node.block.try(&.body))
