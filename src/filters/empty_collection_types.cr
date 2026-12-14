@@ -83,6 +83,9 @@ module Railcar
         fill_remaining(node.ensure)
       when Crystal::Block                                      then fill_remaining(node.body)
       when Crystal::StringInterpolation                        then node.expressions.each { |e| fill_remaining(e) }
+      when Crystal::Or, Crystal::And
+        fill_remaining(node.left)
+        fill_remaining(node.right)
       when Crystal::Return                                     then fill_remaining(node.exp)
       when Crystal::Yield                                      then node.exps.each { |e| fill_remaining(e) }
       when Crystal::Call
@@ -173,6 +176,9 @@ module Railcar
         node.entries.each { |e| collect(e.key); collect(e.value) }
       when Crystal::StringInterpolation
         node.expressions.each { |e| collect(e) }
+      when Crystal::Or, Crystal::And
+        collect(node.left)
+        collect(node.right)
       when Crystal::Return
         collect(node.exp)
       when Crystal::Yield

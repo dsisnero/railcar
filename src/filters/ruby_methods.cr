@@ -42,7 +42,23 @@ module Railcar
       "end_with?"   => "ends_with?",
     }
 
+    # Ruby's Kernel conversion functions are global calls; Crystal spells them
+    # as methods on the value. `Integer(data)` -> `data.to_i`.
+    CONVERSIONS = {
+      "Integer" => "to_i",
+      "Float"   => "to_f",
+      "String"  => "to_s",
+    }
+
     def transform(node : Crystal::Call) : Crystal::ASTNode
+      if node.obj.nil? && (conversion = CONVERSIONS[node.name]?) &&
+         node.args.size == 1 && node.block.nil?
+        argument = node.args[0].transform(self).as(Crystal::ASTNode)
+        rewritten = Crystal::Call.new(argument, conversion)
+        rewritten.location = node.location
+        return rewritten
+      end
+
       if replacement = RENAMES[node.name]?
         node.name = replacement
       end

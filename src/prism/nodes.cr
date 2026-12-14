@@ -543,6 +543,10 @@ module Prism
     end
   end
 
+  class NumberedReferenceReadNode < Node
+    property number : UInt32 = 0
+  end
+
   class ClassVariableReadNode < Node
     property name : String = ""
   end

@@ -10,6 +10,7 @@ require "./filters/require_rewriter"
 require "./filters/method_missing"
 require "./filters/constant_hoist"
 require "./filters/reserved_methods"
+require "./filters/conditional_arguments"
 require "./filters/recursive_lambdas"
 require "./filters/top_level_includes"
 require "./filters/forwardable"
@@ -127,6 +128,10 @@ def transpile(source : String, path : String, observations_path : String?,
   ast = ast.transform(Railcar::ArgumentCasts.new)
   ast = ast.transform(Railcar::NilStripping.new)
   ast = ast.transform(Railcar::UnsupportedStubs.new)
+
+  # Last, deliberately: it inserts assignments into statement lists, and any
+  # later pass that rebuilds an Expressions would undo the hoist.
+  ast = ast.transform(Railcar::ConditionalArguments.new)
 
   emitted = Railcar::Comments.emit(ast)
   emitted = Railcar::Prelude.inject(emitted, observed_classes)

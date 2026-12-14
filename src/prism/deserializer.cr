@@ -391,6 +391,10 @@ module Prism
         node.name = read_constant
         read_varuint
         node
+      when 111 # NumberedReferenceReadNode: uint32
+        node = NumberedReferenceReadNode.new
+        node.number = read_varuint
+        node
       when 107 # NextNode: node?, location
         node = NextNode.new
         node.arguments = read_optional_node

@@ -433,6 +433,14 @@ module Railcar
         locate(Crystal::OpAssign.new(index_target(node.receiver, node.arguments, node),
           node.operator, translate(node.value)), node)
 
+      # $1..$9 read the last regex match's captures. Crystal keeps the match in
+      # $~, so `$1` is `$~[1]`.
+      when Prism::NumberedReferenceReadNode
+        capture = Crystal::Call.new(
+          Crystal::Global.new("$~"), "[]",
+          [Crystal::NumberLiteral.new(node.number.to_s).as(Crystal::ASTNode)])
+        locate(capture, node)
+
       when Prism::ClassVariableReadNode
         locate(Crystal::ClassVar.new(node.name), node)
 
@@ -572,7 +580,27 @@ module Railcar
 
     # --- Call translation ---
 
+    # Ruby's unary plus/minus on a literal (`+""`, `-""`) exist to return a
+    # mutable or frozen copy. Crystal strings are always mutable and freezing is
+    # not a language feature, so the operator is identity here.
+    UNARY_LITERAL = %w[+@ -@]
+
     private def translate_call(node : Prism::CallNode) : Crystal::ASTNode
+      if UNARY_LITERAL.includes?(node.name) && node.arg_nodes.empty?
+        if (receiver = node.receiver)
+          # On a string literal these exist only to return a mutable or frozen
+          # copy; Crystal strings are always mutable, so it is identity.
+          if receiver.is_a?(Prism::StringNode)
+            return locate(Crystal::StringLiteral.new(receiver.as(Prism::StringNode).value), node)
+          end
+
+          # Otherwise it is a real unary operator. Crystal spells it as a
+          # receiver-less call, not `x.-@`.
+          operator = node.name[0].to_s
+          return locate(Crystal::Call.new(translate(receiver), operator), node)
+        end
+      end
+
       # require/require_relative with a literal path is a top-level directive in
       # Crystal, not a method call. Emitting it as Crystal::Require keeps the
       # syntax (and the formatter) from turning it into `require("x")`.
@@ -815,6 +843,11 @@ module Railcar
       values = case value = node.value
                when Prism::ArrayNode
                  value.elements.map { |e| translate(e) }
+               when Prism::SplatNode
+                 # `a, b = *list` splats the value into the assignment; in
+                 # Crystal it is plain destructuring of that one value.
+                 splat = value.as(Prism::SplatNode)
+                 [splat.expression ? translate(splat.expression.not_nil!) : Crystal::NilLiteral.new]
                else
                  [translate(value)]
                end
