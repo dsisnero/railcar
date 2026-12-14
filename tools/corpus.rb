@@ -360,6 +360,11 @@ def parse_missing_api(log)
   missing.uniq
 end
 
+# Crystal's built-in value types are structs; reopening one as a class is an
+# error ("Nil is not a class, it's a struct").
+BUILTIN_STRUCTS = %w[Nil Bool Int8 Int16 Int32 Int64 UInt8 UInt16 UInt32 UInt64
+                    Float32 Float64 Char].freeze
+
 def stub_source(missing)
   lines = []
   missing.each do |(kind, name, method)|
@@ -385,8 +390,7 @@ def stub_source(missing)
     else
       next unless method
       owner = name
-      receiver = owner.split("::").last
-      lines << "class #{owner}"
+      lines << (BUILTIN_STRUCTS.include?(owner) ? "struct #{owner}" : "class #{owner}")
       lines << "  def self.#{method}(*args, **opts) : Railcar::Any"
       lines << "    raise NotImplementedError.new(\"railcar shim: #{owner}.#{method}\")"
       lines << "  end"

@@ -642,7 +642,10 @@ module Railcar
       # compatibility branches in Ruby; Crystal cannot introspect methods, and
       # the guarded branch is the one that matters, so the probe answers true.
       # Marked, because that is an assumption rather than a translation.
-      if node.name.in?("method_defined?", "respond_to?") && node.arg_nodes.size == 1
+      # `respond_to?` maps to Crystal's responds_to?, which is real introspection
+      # (compile-time, usable in conditions) -- only method_defined? has no
+      # equivalent and needs a stub.
+      if node.name == "method_defined?" && node.arg_nodes.size == 1
         note = record_note("CapabilityProbe", node)
         probe = locate(Crystal::BoolLiteral.new(true), node)
         Notes.tag(probe, note)

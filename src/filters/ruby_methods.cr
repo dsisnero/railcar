@@ -46,6 +46,10 @@ module Railcar
       "find_all"    => "select",
       "key?"        => "has_key?",
       "member?"     => "includes?",
+      # Compile-time introspection; Crystal has it under a different spelling.
+      "respond_to?" => "responds_to?",
+      # Crystal spells the current-directory magic constant in upper case.
+      "__dir__"     => "__DIR__",
       "length"      => "size",
       "include?"    => "includes?",
       "start_with?" => "starts_with?",
@@ -79,6 +83,11 @@ module Railcar
 
       if replacement = RENAMES[node.name]?
         node.name = replacement
+      end
+
+      # Crystal strings are always UTF-8, so forcing an encoding is identity.
+      if node.name == "force_encoding" && node.args.size == 1 && (obj = node.obj)
+        return obj.transform(self).as(Crystal::ASTNode)
       end
 
       # Ruby's `raise(SomeError, "message")` takes a class and a message;

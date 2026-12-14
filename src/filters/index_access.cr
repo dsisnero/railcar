@@ -37,7 +37,12 @@ module Railcar
       node.block = node.block.try(&.transform(self).as(Crystal::Block))
 
       if obj = node.obj
-        unless obj.is_a?(Crystal::Path)
+        # Destructuring temporaries are tuples whose elements always exist, so
+        # indexing them is not the nil-returning case: `__pair1[0]?` would make
+        # every destructured value nilable.
+        destructured = obj.is_a?(Crystal::Var) &&
+                       obj.as(Crystal::Var).name.starts_with?("__pair")
+        unless obj.is_a?(Crystal::Path) || destructured
           node.name = "[]?" if node.name == "[]" && node.args.size == 1
         end
       end
