@@ -86,6 +86,16 @@ describe Railcar::PrismTranslator do
       result.should contain "items.each"
       result.should contain "item"
     end
+
+    # A bare `macro(...)` is the macro keyword to Crystal's parser; without the
+    # receiver the emitted method cannot even parse.
+    it "gives a receiver to a call named after a Crystal keyword" do
+      translate("macro(\"P\")").should eq %(self.macro("P"))
+    end
+
+    it "leaves an explicit receiver on a keyword-named call alone" do
+      translate("obj.macro(1)").should eq "obj.macro(1)"
+    end
   end
 
   describe "constants" do

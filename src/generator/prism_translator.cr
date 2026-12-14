@@ -566,6 +566,12 @@ module Railcar
       end
     end
 
+    # Ruby method names that are Crystal keywords. A bare call parses as the
+    # keyword, while `self.name(...)` parses as an ordinary call. `asm` is
+    # deliberately absent: it parses as inline assembly rather than failing
+    # with a syntax error, which needs a different answer.
+    CRYSTAL_KEYWORD_METHODS = %w[macro lib fun struct enum annotation abstract]
+
     DYNAMIC_DISPATCH        = %w[send __send__ public_send]
     RUNTIME_METAPROGRAMMING = %w[define_method define_singleton_method method_method
       instance_variable_get instance_variable_set
@@ -746,6 +752,17 @@ module Railcar
       end
 
       receiver = node.receiver ? translate(node.receiver.not_nil!) : nil
+
+      # A bare call whose name is a Crystal keyword parses as the keyword --
+      # `macro("P")` at the start of a statement is "can't define macro inside
+      # def". A `self.` receiver makes it an ordinary call again, and the
+      # definition `def macro(...)` inside a class parses either way, so the
+      # prefix is the whole fix. Kramdown's man-page converter defines a method
+      # called `macro` and calls it from `#inner`.
+      if receiver.nil? && CRYSTAL_KEYWORD_METHODS.includes?(node.name)
+        receiver = Crystal::Var.new("self")
+      end
+
       args = node.arg_nodes.map { |a| translate(a) }
 
       # Separate keyword args from positional args
