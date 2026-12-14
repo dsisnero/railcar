@@ -43,26 +43,43 @@ module Railcar
     end
 
     def transform(node : Crystal::ClassDef) : Crystal::ASTNode
-      @scope << node.name.names.last
+      push_scope(node.name)
       apply(node)
       node.body = node.body.transform(self)
-      @scope.pop
+      @scope.pop(node.name.names.size)
       node
     end
 
     def transform(node : Crystal::ModuleDef) : Crystal::ASTNode
-      @scope << node.name.names.last
+      push_scope(node.name)
       node.body = node.body.transform(self)
-      @scope.pop
+      @scope.pop(node.name.names.size)
       node
+    end
+
+    # `module Kramdown::Converter::SyntaxHighlighter` opens three nested
+    # modules, not one named by its last segment. The annotation keys use the
+    # compiler's fully-qualified class names, so every segment must be on the
+    # scope stack. A leading :: path is absolute.
+    private def push_scope(path : Crystal::Path) : Nil
+      @scope.clear if path.global?
+      path.names.each { |name| @scope << name }
     end
 
     private def apply(node : Crystal::ClassDef) : Nil
       vars = @annotations[@scope.join("::")]?
       return unless vars
 
-      body = node.body.as?(Crystal::Expressions)
-      return unless body
+      # A class whose body is a single definition has that Def directly as its
+      # body, not wrapped in Expressions; wrap it so declarations can be
+      # prepended.
+      body = if existing = node.body.as?(Crystal::Expressions)
+               existing
+             else
+               wrapped = Crystal::Expressions.new([node.body].compact)
+               node.body = wrapped
+               wrapped
+             end
 
       declarations = [] of Crystal::ASTNode
       vars.each do |name, type|
