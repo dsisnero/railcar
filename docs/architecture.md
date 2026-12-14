@@ -3,7 +3,7 @@
 > **Fork note.** This document describes upstream railcar's six-target
 > architecture. This fork is **Crystal-only** and is being retargeted from
 > "Rails apps to six languages" to "any Ruby to Crystal" — see
-> [README.md](README.md) and [conformance/README.md](conformance/README.md).
+> [README.md](../README.md) and [conformance/README.md](../conformance/README.md).
 > The pipeline, IR, and filter design below still apply. The sections covering
 > the Elixir, Go, Python, Rust and TypeScript emitters are historical: those
 > emitters and their CI jobs have been removed from this tree.

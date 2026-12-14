@@ -40,9 +40,17 @@ module Railcar
     end
 
     # Convenience accessors
-    private def schemas; app.schemas; end
-    private def models; app.models; end
-    private def route_set; app.routes; end
+    private def schemas
+      app.schemas
+    end
+
+    private def models
+      app.models
+    end
+
+    private def route_set
+      app.routes
+    end
 
     def generate
       app_name = app.name
@@ -256,7 +264,6 @@ module Railcar
       # Serialize once
       Crystal::Expressions.new(nodes).to_s + "\n"
     end
-
 
     # Generate the route matching file
     private def generate_routes
@@ -520,12 +527,12 @@ module Railcar
     # View filter chain — applied to template AST before ECR emission
     private def build_view_filters : Array(Crystal::Transformer)
       [
-        InstanceVarToLocal.new,      # @article → article
-        TurboStreamConnect.new,      # turbo_stream_from → turbo-cable-stream-source element
-        RailsHelpers.new,            # present? → truthy, count → size, dom_id symbols → strings
-        LinkToPathHelper.new,        # link_to(@article) → link_to(article_path(article))
-        ButtonToPathHelper.new,      # button_to(@article) → button_to(article_path(article))
-        RenderToPartial.new,         # render @articles → articles.each { render_article_partial }
+        InstanceVarToLocal.new, # @article → article
+        TurboStreamConnect.new, # turbo_stream_from → turbo-cable-stream-source element
+        RailsHelpers.new,       # present? → truthy, count → size, dom_id symbols → strings
+        LinkToPathHelper.new,   # link_to(@article) → link_to(article_path(article))
+        ButtonToPathHelper.new, # button_to(@article) → button_to(article_path(article))
+        RenderToPartial.new,    # render @articles → articles.each { render_article_partial }
       ] of Crystal::Transformer
     end
 

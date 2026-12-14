@@ -75,19 +75,19 @@ module Prism
       # Errors
       count = read_varuint
       count.times do
-        read_varuint # type
-        skip_raw_string  # message
+        read_varuint               # type
+        skip_raw_string            # message
         read_varuint; read_varuint # location
-        read_byte    # level
+        read_byte                  # level
       end
 
       # Warnings
       count = read_varuint
       count.times do
-        read_varuint # type
-        skip_raw_string  # message
+        read_varuint               # type
+        skip_raw_string            # message
         read_varuint; read_varuint # location
-        read_byte    # level
+        read_byte                  # level
       end
 
       # Content pool offset (4 bytes, little-endian)
@@ -200,9 +200,9 @@ module Prism
         node
       when 48 # EmbeddedStatementsNode: location, node?, location
         node = EmbeddedStatementsNode.new
-        skip_location          # opening_loc
+        skip_location # opening_loc
         node.statements = read_optional_node
-        skip_location          # closing_loc
+        skip_location # closing_loc
         node
       when 19 # CallNode: node?, location?, constant, location?, location?, node?, location?, location?, node?
         node = CallNode.new
@@ -356,9 +356,9 @@ module Prism
       when 22 # CallTargetNode: node, location, constant, location
         node = CallTargetNode.new
         node.receiver = read_node
-        skip_location   # call_operator_loc
+        skip_location # call_operator_loc
         node.name = read_constant
-        skip_location   # message_loc
+        skip_location # message_loc
         node
       when 25 # CaseNode: node?, node[], node?, location, location
         node = CaseNode.new
@@ -485,8 +485,8 @@ module Prism
       when 28 # ClassVariableOperatorWriteNode: constant, loc, loc, node, constant
         node = ClassVariableOperatorWriteNode.new
         node.name = read_constant
-        skip_location  # name_loc
-        skip_location  # binary_operator_loc
+        skip_location # name_loc
+        skip_location # binary_operator_loc
         node.value = read_node
         node.operator = read_constant
         node
@@ -548,11 +548,11 @@ module Prism
       when 104 # ModuleNode: constant[], location, node, node?, location, constant
         node = ModuleNode.new
         read_constant_array # locals
-        skip_location      # module_keyword_loc
+        skip_location       # module_keyword_loc
         node.constant_path = read_node
         node.body = read_optional_node
-        skip_location      # end_keyword_loc
-        read_varuint       # name constant id
+        skip_location # end_keyword_loc
+        read_varuint  # name constant id
         node
       when 114 # OrNode: node, node, location
         node = OrNode.new
@@ -582,12 +582,12 @@ module Prism
         node
       when 135 # SingletonClassNode: constant[], loc, loc, node, node?, loc
         node = SingletonClassNode.new
-        read_constant_array   # locals
-        skip_location         # class_keyword_loc
-        skip_location         # operator_loc
+        read_constant_array # locals
+        skip_location       # class_keyword_loc
+        skip_location       # operator_loc
         node.expression = read_node
         node.body = read_optional_node
-        skip_location         # end_keyword_loc
+        skip_location # end_keyword_loc
         node
       when 139 # SplatNode: location, node?
         node = SplatNode.new
@@ -604,7 +604,7 @@ module Prism
         node
       when 146 # UnlessNode: location, node, location?, node?, node?, location?
         node = UnlessNode.new
-        skip_location      # keyword_loc
+        skip_location # keyword_loc
         node.predicate = read_node
         skip_optional_location # then_keyword_loc
         node.statements = read_optional_node
@@ -627,17 +627,17 @@ module Prism
       when 45 # DefNode: constant, location, node?, node?, node?, constant[], location, location?, location?, location?, location?, location?
         node = DefNode.new
         node.name = read_constant
-        skip_location                    # name_loc
+        skip_location # name_loc
         node.receiver = read_optional_node
         node.parameters = read_optional_node
         node.body = read_optional_node
         node.locals = read_constant_array
-        skip_location                    # def_keyword_loc
-        skip_optional_location           # operator_loc
-        skip_optional_location           # lparen_loc
-        skip_optional_location           # rparen_loc
-        skip_optional_location           # equal_loc
-        skip_optional_location           # end_keyword_loc
+        skip_location          # def_keyword_loc
+        skip_optional_location # operator_loc
+        skip_optional_location # lparen_loc
+        skip_optional_location # rparen_loc
+        skip_optional_location # equal_loc
+        skip_optional_location # end_keyword_loc
         node
       when 46 # DefinedNode: location?, node, location?, location
         node = DefinedNode.new
@@ -648,7 +648,7 @@ module Prism
         node
       when 47 # ElseNode: location, node?, location?
         node = ElseNode.new
-        skip_location          # else_keyword_loc
+        skip_location # else_keyword_loc
         node.body = read_optional_node
         skip_optional_location # end_keyword_loc
         node
@@ -681,20 +681,20 @@ module Prism
       when 92 # LambdaNode: constant[], location, location, location, node?, node?
         node = LambdaNode.new
         node.locals = read_constant_array
-        skip_location          # operator_loc
-        skip_location          # opening_loc
-        skip_location          # closing_loc
+        skip_location # operator_loc
+        skip_location # opening_loc
+        skip_location # closing_loc
         node.parameters = read_optional_node
         node.body = read_optional_node
         node
       when 94 # LocalVariableOperatorWriteNode: location, location, node, constant, constant, uint32
         node = LocalVariableOperatorWriteNode.new
-        skip_location          # name_loc
-        skip_location          # binary_operator_loc
-        node.value = read_node # value
-        node.name = read_constant  # name
-        node.operator = read_constant  # binary_operator
-        node.depth = read_varuint  # depth
+        skip_location                 # name_loc
+        skip_location                 # binary_operator_loc
+        node.value = read_node        # value
+        node.name = read_constant     # name
+        node.operator = read_constant # binary_operator
+        node.depth = read_varuint     # depth
         node
       when 96 # LocalVariableReadNode: constant, uint32
         node = LocalVariableReadNode.new
@@ -846,10 +846,10 @@ module Prism
     private def skip_string
       type = read_byte
       case type
-      when 1 # shared
+      when 1         # shared
         read_varuint # start
         read_varuint # length
-      when 2 # embedded
+      when 2         # embedded
         length = read_varuint
         @pos += length.to_i32
       else
@@ -944,157 +944,157 @@ module Prism
     alias FieldType = Symbol
 
     NODE_FIELD_LAYOUTS = {
-       1_u8 => [:node, :node, :location],                                                                           # AliasGlobalVariableNode
-       2_u8 => [:node, :node, :location],                                                                           # AliasMethodNode
-       3_u8 => [:node, :node, :location],                                                                           # AlternationPatternNode
-       4_u8 => [:node, :node, :location],                                                                           # AndNode
-       5_u8 => [:node_array],                                                                                        # ArgumentsNode
-       6_u8 => [:node_array, :optional_location, :optional_location],                                                # ArrayNode
-       7_u8 => [:optional_node, :node_array, :optional_node, :node_array, :optional_location, :optional_location],   # ArrayPatternNode
-       8_u8 => [:node, :node, :optional_location],                                                                   # AssocNode
-       9_u8 => [:optional_node, :location],                                                                          # AssocSplatNode
-      10_u8 => [:constant],                                                                                          # BackReferenceReadNode
-      11_u8 => [:optional_location, :optional_node, :optional_node, :optional_node, :optional_node, :optional_location], # BeginNode
-      12_u8 => [:optional_node, :location],                                                                          # BlockArgumentNode
-      13_u8 => [:constant],                                                                                          # BlockLocalVariableNode
-      14_u8 => [:constant_array, :optional_node, :optional_node, :location, :location],                              # BlockNode
-      15_u8 => [:optional_constant, :optional_location, :location],                                                  # BlockParameterNode
-      16_u8 => [:optional_node, :node_array, :optional_location, :optional_location],                                # BlockParametersNode
-      17_u8 => [:optional_node, :location],                                                                          # BreakNode
-      18_u8 => [:optional_node, :optional_location, :optional_location, :constant, :constant, :location, :node],     # CallAndWriteNode
-      19_u8 => [:optional_node, :optional_location, :constant, :optional_location, :optional_location, :optional_node, :optional_location, :optional_location, :optional_node], # CallNode
-      20_u8 => [:optional_node, :optional_location, :optional_location, :constant, :constant, :constant, :location, :node], # CallOperatorWriteNode
-      21_u8 => [:optional_node, :optional_location, :optional_location, :constant, :constant, :location, :node],     # CallOrWriteNode
-      22_u8 => [:node, :location, :constant, :location],                                                             # CallTargetNode
-      23_u8 => [:node, :node, :location],                                                                            # CapturePatternNode
-      24_u8 => [:optional_node, :node_array, :optional_node, :location, :location],                                  # CaseMatchNode
-      25_u8 => [:optional_node, :node_array, :optional_node, :location, :location],                                  # CaseNode
-      26_u8 => [:constant_array, :location, :node, :optional_location, :optional_node, :optional_node, :location, :constant], # ClassNode
-      27_u8 => [:constant, :location, :location, :node],                                                             # ClassVariableAndWriteNode
-      28_u8 => [:constant, :location, :location, :node, :constant],                                                  # ClassVariableOperatorWriteNode
-      29_u8 => [:constant, :location, :location, :node],                                                             # ClassVariableOrWriteNode
-      30_u8 => [:constant],                                                                                          # ClassVariableReadNode
-      31_u8 => [:constant],                                                                                          # ClassVariableTargetNode
-      32_u8 => [:constant, :location, :node, :location],                                                             # ClassVariableWriteNode
-      33_u8 => [:constant, :location, :location, :node],                                                             # ConstantAndWriteNode
-      34_u8 => [:constant, :location, :location, :node, :constant],                                                  # ConstantOperatorWriteNode
-      35_u8 => [:constant, :location, :location, :node],                                                             # ConstantOrWriteNode
-      36_u8 => [:node, :location, :node],                                                                            # ConstantPathAndWriteNode
-      37_u8 => [:optional_node, :optional_constant, :location, :location],                                           # ConstantPathNode
-      38_u8 => [:node, :location, :node, :constant],                                                                 # ConstantPathOperatorWriteNode
-      39_u8 => [:node, :location, :node],                                                                            # ConstantPathOrWriteNode
-      40_u8 => [:optional_node, :optional_constant, :location, :location],                                           # ConstantPathTargetNode
-      41_u8 => [:node, :location, :node],                                                                            # ConstantPathWriteNode
-      42_u8 => [:constant],                                                                                          # ConstantReadNode
-      43_u8 => [:constant],                                                                                          # ConstantTargetNode
-      44_u8 => [:constant, :location, :node, :location],                                                             # ConstantWriteNode
-      45_u8 => [:constant, :location, :optional_node, :optional_node, :optional_node, :constant_array, :location, :optional_location, :optional_location, :optional_location, :optional_location, :optional_location], # DefNode (raw uint32 prefix handled in read_node)
-      46_u8 => [:optional_location, :node, :optional_location, :location],                                           # DefinedNode
-      47_u8 => [:location, :optional_node, :optional_location],                                                      # ElseNode
-      48_u8 => [:location, :optional_node, :location],                                                               # EmbeddedStatementsNode
-      49_u8 => [:location, :node],                                                                                   # EmbeddedVariableNode
-      50_u8 => [:location, :optional_node, :location],                                                               # EnsureNode
-      51_u8 => [] of FieldType,                                                                                      # FalseNode
-      52_u8 => [:optional_node, :node, :node_array, :node, :optional_location, :optional_location],                  # FindPatternNode
-      53_u8 => [:optional_node, :optional_node, :location],                                                          # FlipFlopNode
-      54_u8 => [:double],                                                                                            # FloatNode
-      55_u8 => [:node, :node, :optional_node, :location, :location, :optional_location, :location],                  # ForNode
-      56_u8 => [] of FieldType,                                                                                      # ForwardingArgumentsNode
-      57_u8 => [] of FieldType,                                                                                      # ForwardingParameterNode
-      58_u8 => [:optional_node],                                                                                     # ForwardingSuperNode
-      59_u8 => [:constant, :location, :location, :node],                                                             # GlobalVariableAndWriteNode
-      60_u8 => [:constant, :location, :location, :node, :constant],                                                  # GlobalVariableOperatorWriteNode
-      61_u8 => [:constant, :location, :location, :node],                                                             # GlobalVariableOrWriteNode
-      62_u8 => [:constant],                                                                                          # GlobalVariableReadNode
-      63_u8 => [:constant],                                                                                          # GlobalVariableTargetNode
-      64_u8 => [:constant, :location, :node, :location],                                                             # GlobalVariableWriteNode
-      65_u8 => [:location, :node_array, :location],                                                                  # HashNode
-      66_u8 => [:optional_node, :node_array, :optional_node, :optional_location, :optional_location],                # HashPatternNode
-      67_u8 => [:optional_location, :node, :optional_location, :optional_node, :optional_node, :optional_location],  # IfNode
-      68_u8 => [:node],                                                                                              # ImaginaryNode
-      69_u8 => [:node],                                                                                              # ImplicitNode
-      70_u8 => [] of FieldType,                                                                                      # ImplicitRestNode
-      71_u8 => [:node, :optional_node, :location, :optional_location],                                               # InNode
-      72_u8 => [:optional_node, :optional_location, :location, :optional_node, :location, :optional_node, :location, :node], # IndexAndWriteNode
-      73_u8 => [:optional_node, :optional_location, :location, :optional_node, :location, :optional_node, :constant, :location, :node], # IndexOperatorWriteNode
-      74_u8 => [:optional_node, :optional_location, :location, :optional_node, :location, :optional_node, :location, :node], # IndexOrWriteNode
-      75_u8 => [:node, :location, :optional_node, :location, :optional_node],                                        # IndexTargetNode
-      76_u8 => [:constant, :location, :location, :node],                                                             # InstanceVariableAndWriteNode
-      77_u8 => [:constant, :location, :location, :node, :constant],                                                  # InstanceVariableOperatorWriteNode
-      78_u8 => [:constant, :location, :location, :node],                                                             # InstanceVariableOrWriteNode
-      79_u8 => [:constant],                                                                                          # InstanceVariableReadNode
-      80_u8 => [:constant],                                                                                          # InstanceVariableTargetNode
-      81_u8 => [:constant, :location, :node, :location],                                                             # InstanceVariableWriteNode
-      82_u8 => [:integer],                                                                                           # IntegerNode
-      83_u8 => [:location, :node_array, :location],                                                                  # InterpolatedMatchLastLineNode
-      84_u8 => [:location, :node_array, :location],                                                                  # InterpolatedRegularExpressionNode
-      85_u8 => [:optional_location, :node_array, :optional_location],                                                # InterpolatedStringNode
-      86_u8 => [:optional_location, :node_array, :optional_location],                                                # InterpolatedSymbolNode
-      87_u8 => [:location, :node_array, :location],                                                                  # InterpolatedXStringNode
-      88_u8 => [] of FieldType,                                                                                      # ItLocalVariableReadNode
-      89_u8 => [] of FieldType,                                                                                      # ItParametersNode
-      90_u8 => [:node_array],                                                                                        # KeywordHashNode
-      91_u8 => [:optional_constant, :optional_location, :location],                                                  # KeywordRestParameterNode
-      92_u8 => [:constant_array, :location, :location, :location, :optional_node, :optional_node],                   # LambdaNode
-      93_u8 => [:location, :location, :node, :constant, :uint32],                                                    # LocalVariableAndWriteNode
-      94_u8 => [:location, :location, :node, :constant, :constant, :uint32],                                         # LocalVariableOperatorWriteNode
-      95_u8 => [:location, :location, :node, :constant, :uint32],                                                    # LocalVariableOrWriteNode
-      96_u8 => [:constant, :uint32],                                                                                 # LocalVariableReadNode
-      97_u8 => [:constant, :uint32],                                                                                 # LocalVariableTargetNode
-      98_u8 => [:constant, :uint32, :location, :node, :location],                                                    # LocalVariableWriteNode
-      99_u8 => [:location, :location, :location, :string],                                                           # MatchLastLineNode
-     100_u8 => [:node, :node, :location],                                                                            # MatchPredicateNode
-     101_u8 => [:node, :node, :location],                                                                            # MatchRequiredNode
-     102_u8 => [:node, :node_array],                                                                                 # MatchWriteNode
-     103_u8 => [] of FieldType,                                                                                      # MissingNode
-     104_u8 => [:constant_array, :location, :node, :optional_node, :location, :constant],                            # ModuleNode
-     105_u8 => [:node_array, :optional_node, :node_array, :optional_location, :optional_location],                   # MultiTargetNode
-     106_u8 => [:node_array, :optional_node, :node_array, :optional_location, :optional_location, :location, :node], # MultiWriteNode
-     107_u8 => [:optional_node, :location],                                                                          # NextNode
-     108_u8 => [] of FieldType,                                                                                      # NilNode
-     109_u8 => [:location, :location],                                                                               # NoKeywordsParameterNode
-     110_u8 => [:uint8],                                                                                             # NumberedParametersNode
-     111_u8 => [:uint32],                                                                                            # NumberedReferenceReadNode
-     112_u8 => [:constant, :location, :node],                                                                        # OptionalKeywordParameterNode
-     113_u8 => [:constant, :location, :location, :node],                                                             # OptionalParameterNode
-     114_u8 => [:node, :node, :location],                                                                            # OrNode
-     115_u8 => [:node_array, :node_array, :optional_node, :node_array, :node_array, :optional_node, :optional_node], # ParametersNode
-     116_u8 => [:optional_node, :location, :location],                                                               # ParenthesesNode
-     117_u8 => [:node, :location, :location, :location],                                                             # PinnedExpressionNode
-     118_u8 => [:node, :location],                                                                                   # PinnedVariableNode
-     119_u8 => [:optional_node, :location, :location, :location],                                                    # PostExecutionNode
-     120_u8 => [:optional_node, :location, :location, :location],                                                    # PreExecutionNode
-     121_u8 => [:constant_array, :node],                                                                             # ProgramNode
-     122_u8 => [:optional_node, :optional_node, :location],                                                          # RangeNode
-     123_u8 => [:integer, :integer],                                                                                 # RationalNode
-     124_u8 => [] of FieldType,                                                                                      # RedoNode
-     125_u8 => [:location, :location, :location, :string],                                                           # RegularExpressionNode
-     126_u8 => [:constant, :location],                                                                               # RequiredKeywordParameterNode
-     127_u8 => [:constant],                                                                                          # RequiredParameterNode
-     128_u8 => [:node, :location, :node],                                                                            # RescueModifierNode
-     129_u8 => [:location, :node_array, :optional_location, :optional_node, :optional_location, :optional_node, :optional_node], # RescueNode
-     130_u8 => [:optional_constant, :optional_location, :location],                                                  # RestParameterNode
-     131_u8 => [] of FieldType,                                                                                      # RetryNode
-     132_u8 => [:location, :optional_node],                                                                          # ReturnNode
-     133_u8 => [] of FieldType,                                                                                      # SelfNode
-     134_u8 => [:node],                                                                                              # ShareableConstantNode
-     135_u8 => [:constant_array, :location, :location, :node, :optional_node, :location],                            # SingletonClassNode
-     136_u8 => [] of FieldType,                                                                                      # SourceEncodingNode
-     137_u8 => [:string],                                                                                            # SourceFileNode
-     138_u8 => [] of FieldType,                                                                                      # SourceLineNode
-     139_u8 => [:location, :optional_node],                                                                          # SplatNode
-     140_u8 => [:node_array],                                                                                        # StatementsNode
-     141_u8 => [:optional_location, :location, :optional_location, :string],                                         # StringNode
-     142_u8 => [:location, :optional_location, :optional_node, :optional_location, :optional_node],                  # SuperNode
-     143_u8 => [:optional_location, :optional_location, :optional_location, :string],                                # SymbolNode
-     144_u8 => [] of FieldType,                                                                                      # TrueNode
-     145_u8 => [:node_array, :location],                                                                             # UndefNode
-     146_u8 => [:location, :node, :optional_location, :optional_node, :optional_node, :optional_location],           # UnlessNode
-     147_u8 => [:location, :optional_location, :optional_location, :node, :optional_node],                           # UntilNode
-     148_u8 => [:location, :node_array, :optional_location, :optional_node],                                         # WhenNode
-     149_u8 => [:location, :optional_location, :optional_location, :node, :optional_node],                           # WhileNode
-     150_u8 => [:location, :location, :location, :string],                                                           # XStringNode
-     151_u8 => [:location, :optional_location, :optional_node, :optional_location],                                  # YieldNode
+        1_u8 => [:node, :node, :location],                                                                                                                                                                              # AliasGlobalVariableNode
+        2_u8 => [:node, :node, :location],                                                                                                                                                                              # AliasMethodNode
+        3_u8 => [:node, :node, :location],                                                                                                                                                                              # AlternationPatternNode
+        4_u8 => [:node, :node, :location],                                                                                                                                                                              # AndNode
+        5_u8 => [:node_array],                                                                                                                                                                                          # ArgumentsNode
+        6_u8 => [:node_array, :optional_location, :optional_location],                                                                                                                                                  # ArrayNode
+        7_u8 => [:optional_node, :node_array, :optional_node, :node_array, :optional_location, :optional_location],                                                                                                     # ArrayPatternNode
+        8_u8 => [:node, :node, :optional_location],                                                                                                                                                                     # AssocNode
+        9_u8 => [:optional_node, :location],                                                                                                                                                                            # AssocSplatNode
+       10_u8 => [:constant],                                                                                                                                                                                            # BackReferenceReadNode
+       11_u8 => [:optional_location, :optional_node, :optional_node, :optional_node, :optional_node, :optional_location],                                                                                               # BeginNode
+       12_u8 => [:optional_node, :location],                                                                                                                                                                            # BlockArgumentNode
+       13_u8 => [:constant],                                                                                                                                                                                            # BlockLocalVariableNode
+       14_u8 => [:constant_array, :optional_node, :optional_node, :location, :location],                                                                                                                                # BlockNode
+       15_u8 => [:optional_constant, :optional_location, :location],                                                                                                                                                    # BlockParameterNode
+       16_u8 => [:optional_node, :node_array, :optional_location, :optional_location],                                                                                                                                  # BlockParametersNode
+       17_u8 => [:optional_node, :location],                                                                                                                                                                            # BreakNode
+       18_u8 => [:optional_node, :optional_location, :optional_location, :constant, :constant, :location, :node],                                                                                                       # CallAndWriteNode
+       19_u8 => [:optional_node, :optional_location, :constant, :optional_location, :optional_location, :optional_node, :optional_location, :optional_location, :optional_node],                                        # CallNode
+       20_u8 => [:optional_node, :optional_location, :optional_location, :constant, :constant, :constant, :location, :node],                                                                                            # CallOperatorWriteNode
+       21_u8 => [:optional_node, :optional_location, :optional_location, :constant, :constant, :location, :node],                                                                                                       # CallOrWriteNode
+       22_u8 => [:node, :location, :constant, :location],                                                                                                                                                               # CallTargetNode
+       23_u8 => [:node, :node, :location],                                                                                                                                                                              # CapturePatternNode
+       24_u8 => [:optional_node, :node_array, :optional_node, :location, :location],                                                                                                                                    # CaseMatchNode
+       25_u8 => [:optional_node, :node_array, :optional_node, :location, :location],                                                                                                                                    # CaseNode
+       26_u8 => [:constant_array, :location, :node, :optional_location, :optional_node, :optional_node, :location, :constant],                                                                                          # ClassNode
+       27_u8 => [:constant, :location, :location, :node],                                                                                                                                                               # ClassVariableAndWriteNode
+       28_u8 => [:constant, :location, :location, :node, :constant],                                                                                                                                                    # ClassVariableOperatorWriteNode
+       29_u8 => [:constant, :location, :location, :node],                                                                                                                                                               # ClassVariableOrWriteNode
+       30_u8 => [:constant],                                                                                                                                                                                            # ClassVariableReadNode
+       31_u8 => [:constant],                                                                                                                                                                                            # ClassVariableTargetNode
+       32_u8 => [:constant, :location, :node, :location],                                                                                                                                                               # ClassVariableWriteNode
+       33_u8 => [:constant, :location, :location, :node],                                                                                                                                                               # ConstantAndWriteNode
+       34_u8 => [:constant, :location, :location, :node, :constant],                                                                                                                                                    # ConstantOperatorWriteNode
+       35_u8 => [:constant, :location, :location, :node],                                                                                                                                                               # ConstantOrWriteNode
+       36_u8 => [:node, :location, :node],                                                                                                                                                                              # ConstantPathAndWriteNode
+       37_u8 => [:optional_node, :optional_constant, :location, :location],                                                                                                                                             # ConstantPathNode
+       38_u8 => [:node, :location, :node, :constant],                                                                                                                                                                   # ConstantPathOperatorWriteNode
+       39_u8 => [:node, :location, :node],                                                                                                                                                                              # ConstantPathOrWriteNode
+       40_u8 => [:optional_node, :optional_constant, :location, :location],                                                                                                                                             # ConstantPathTargetNode
+       41_u8 => [:node, :location, :node],                                                                                                                                                                              # ConstantPathWriteNode
+       42_u8 => [:constant],                                                                                                                                                                                            # ConstantReadNode
+       43_u8 => [:constant],                                                                                                                                                                                            # ConstantTargetNode
+       44_u8 => [:constant, :location, :node, :location],                                                                                                                                                               # ConstantWriteNode
+       45_u8 => [:constant, :location, :optional_node, :optional_node, :optional_node, :constant_array, :location, :optional_location, :optional_location, :optional_location, :optional_location, :optional_location], # DefNode (raw uint32 prefix handled in read_node)
+       46_u8 => [:optional_location, :node, :optional_location, :location],                                                                                                                                             # DefinedNode
+       47_u8 => [:location, :optional_node, :optional_location],                                                                                                                                                        # ElseNode
+       48_u8 => [:location, :optional_node, :location],                                                                                                                                                                 # EmbeddedStatementsNode
+       49_u8 => [:location, :node],                                                                                                                                                                                     # EmbeddedVariableNode
+       50_u8 => [:location, :optional_node, :location],                                                                                                                                                                 # EnsureNode
+       51_u8 => [] of FieldType,                                                                                                                                                                                        # FalseNode
+       52_u8 => [:optional_node, :node, :node_array, :node, :optional_location, :optional_location],                                                                                                                    # FindPatternNode
+       53_u8 => [:optional_node, :optional_node, :location],                                                                                                                                                            # FlipFlopNode
+       54_u8 => [:double],                                                                                                                                                                                              # FloatNode
+       55_u8 => [:node, :node, :optional_node, :location, :location, :optional_location, :location],                                                                                                                    # ForNode
+       56_u8 => [] of FieldType,                                                                                                                                                                                        # ForwardingArgumentsNode
+       57_u8 => [] of FieldType,                                                                                                                                                                                        # ForwardingParameterNode
+       58_u8 => [:optional_node],                                                                                                                                                                                       # ForwardingSuperNode
+       59_u8 => [:constant, :location, :location, :node],                                                                                                                                                               # GlobalVariableAndWriteNode
+       60_u8 => [:constant, :location, :location, :node, :constant],                                                                                                                                                    # GlobalVariableOperatorWriteNode
+       61_u8 => [:constant, :location, :location, :node],                                                                                                                                                               # GlobalVariableOrWriteNode
+       62_u8 => [:constant],                                                                                                                                                                                            # GlobalVariableReadNode
+       63_u8 => [:constant],                                                                                                                                                                                            # GlobalVariableTargetNode
+       64_u8 => [:constant, :location, :node, :location],                                                                                                                                                               # GlobalVariableWriteNode
+       65_u8 => [:location, :node_array, :location],                                                                                                                                                                    # HashNode
+       66_u8 => [:optional_node, :node_array, :optional_node, :optional_location, :optional_location],                                                                                                                  # HashPatternNode
+       67_u8 => [:optional_location, :node, :optional_location, :optional_node, :optional_node, :optional_location],                                                                                                    # IfNode
+       68_u8 => [:node],                                                                                                                                                                                                # ImaginaryNode
+       69_u8 => [:node],                                                                                                                                                                                                # ImplicitNode
+       70_u8 => [] of FieldType,                                                                                                                                                                                        # ImplicitRestNode
+       71_u8 => [:node, :optional_node, :location, :optional_location],                                                                                                                                                 # InNode
+       72_u8 => [:optional_node, :optional_location, :location, :optional_node, :location, :optional_node, :location, :node],                                                                                           # IndexAndWriteNode
+       73_u8 => [:optional_node, :optional_location, :location, :optional_node, :location, :optional_node, :constant, :location, :node],                                                                                # IndexOperatorWriteNode
+       74_u8 => [:optional_node, :optional_location, :location, :optional_node, :location, :optional_node, :location, :node],                                                                                           # IndexOrWriteNode
+       75_u8 => [:node, :location, :optional_node, :location, :optional_node],                                                                                                                                          # IndexTargetNode
+       76_u8 => [:constant, :location, :location, :node],                                                                                                                                                               # InstanceVariableAndWriteNode
+       77_u8 => [:constant, :location, :location, :node, :constant],                                                                                                                                                    # InstanceVariableOperatorWriteNode
+       78_u8 => [:constant, :location, :location, :node],                                                                                                                                                               # InstanceVariableOrWriteNode
+       79_u8 => [:constant],                                                                                                                                                                                            # InstanceVariableReadNode
+       80_u8 => [:constant],                                                                                                                                                                                            # InstanceVariableTargetNode
+       81_u8 => [:constant, :location, :node, :location],                                                                                                                                                               # InstanceVariableWriteNode
+       82_u8 => [:integer],                                                                                                                                                                                             # IntegerNode
+       83_u8 => [:location, :node_array, :location],                                                                                                                                                                    # InterpolatedMatchLastLineNode
+       84_u8 => [:location, :node_array, :location],                                                                                                                                                                    # InterpolatedRegularExpressionNode
+       85_u8 => [:optional_location, :node_array, :optional_location],                                                                                                                                                  # InterpolatedStringNode
+       86_u8 => [:optional_location, :node_array, :optional_location],                                                                                                                                                  # InterpolatedSymbolNode
+       87_u8 => [:location, :node_array, :location],                                                                                                                                                                    # InterpolatedXStringNode
+       88_u8 => [] of FieldType,                                                                                                                                                                                        # ItLocalVariableReadNode
+       89_u8 => [] of FieldType,                                                                                                                                                                                        # ItParametersNode
+       90_u8 => [:node_array],                                                                                                                                                                                          # KeywordHashNode
+       91_u8 => [:optional_constant, :optional_location, :location],                                                                                                                                                    # KeywordRestParameterNode
+       92_u8 => [:constant_array, :location, :location, :location, :optional_node, :optional_node],                                                                                                                     # LambdaNode
+       93_u8 => [:location, :location, :node, :constant, :uint32],                                                                                                                                                      # LocalVariableAndWriteNode
+       94_u8 => [:location, :location, :node, :constant, :constant, :uint32],                                                                                                                                           # LocalVariableOperatorWriteNode
+       95_u8 => [:location, :location, :node, :constant, :uint32],                                                                                                                                                      # LocalVariableOrWriteNode
+       96_u8 => [:constant, :uint32],                                                                                                                                                                                   # LocalVariableReadNode
+       97_u8 => [:constant, :uint32],                                                                                                                                                                                   # LocalVariableTargetNode
+       98_u8 => [:constant, :uint32, :location, :node, :location],                                                                                                                                                      # LocalVariableWriteNode
+       99_u8 => [:location, :location, :location, :string],                                                                                                                                                             # MatchLastLineNode
+      100_u8 => [:node, :node, :location],                                                                                                                                                                              # MatchPredicateNode
+      101_u8 => [:node, :node, :location],                                                                                                                                                                              # MatchRequiredNode
+      102_u8 => [:node, :node_array],                                                                                                                                                                                   # MatchWriteNode
+      103_u8 => [] of FieldType,                                                                                                                                                                                        # MissingNode
+      104_u8 => [:constant_array, :location, :node, :optional_node, :location, :constant],                                                                                                                              # ModuleNode
+      105_u8 => [:node_array, :optional_node, :node_array, :optional_location, :optional_location],                                                                                                                     # MultiTargetNode
+      106_u8 => [:node_array, :optional_node, :node_array, :optional_location, :optional_location, :location, :node],                                                                                                   # MultiWriteNode
+      107_u8 => [:optional_node, :location],                                                                                                                                                                            # NextNode
+      108_u8 => [] of FieldType,                                                                                                                                                                                        # NilNode
+      109_u8 => [:location, :location],                                                                                                                                                                                 # NoKeywordsParameterNode
+      110_u8 => [:uint8],                                                                                                                                                                                               # NumberedParametersNode
+      111_u8 => [:uint32],                                                                                                                                                                                              # NumberedReferenceReadNode
+      112_u8 => [:constant, :location, :node],                                                                                                                                                                          # OptionalKeywordParameterNode
+      113_u8 => [:constant, :location, :location, :node],                                                                                                                                                               # OptionalParameterNode
+      114_u8 => [:node, :node, :location],                                                                                                                                                                              # OrNode
+      115_u8 => [:node_array, :node_array, :optional_node, :node_array, :node_array, :optional_node, :optional_node],                                                                                                   # ParametersNode
+      116_u8 => [:optional_node, :location, :location],                                                                                                                                                                 # ParenthesesNode
+      117_u8 => [:node, :location, :location, :location],                                                                                                                                                               # PinnedExpressionNode
+      118_u8 => [:node, :location],                                                                                                                                                                                     # PinnedVariableNode
+      119_u8 => [:optional_node, :location, :location, :location],                                                                                                                                                      # PostExecutionNode
+      120_u8 => [:optional_node, :location, :location, :location],                                                                                                                                                      # PreExecutionNode
+      121_u8 => [:constant_array, :node],                                                                                                                                                                               # ProgramNode
+      122_u8 => [:optional_node, :optional_node, :location],                                                                                                                                                            # RangeNode
+      123_u8 => [:integer, :integer],                                                                                                                                                                                   # RationalNode
+      124_u8 => [] of FieldType,                                                                                                                                                                                        # RedoNode
+      125_u8 => [:location, :location, :location, :string],                                                                                                                                                             # RegularExpressionNode
+      126_u8 => [:constant, :location],                                                                                                                                                                                 # RequiredKeywordParameterNode
+      127_u8 => [:constant],                                                                                                                                                                                            # RequiredParameterNode
+      128_u8 => [:node, :location, :node],                                                                                                                                                                              # RescueModifierNode
+      129_u8 => [:location, :node_array, :optional_location, :optional_node, :optional_location, :optional_node, :optional_node],                                                                                       # RescueNode
+      130_u8 => [:optional_constant, :optional_location, :location],                                                                                                                                                    # RestParameterNode
+      131_u8 => [] of FieldType,                                                                                                                                                                                        # RetryNode
+      132_u8 => [:location, :optional_node],                                                                                                                                                                            # ReturnNode
+      133_u8 => [] of FieldType,                                                                                                                                                                                        # SelfNode
+      134_u8 => [:node],                                                                                                                                                                                                # ShareableConstantNode
+      135_u8 => [:constant_array, :location, :location, :node, :optional_node, :location],                                                                                                                              # SingletonClassNode
+      136_u8 => [] of FieldType,                                                                                                                                                                                        # SourceEncodingNode
+      137_u8 => [:string],                                                                                                                                                                                              # SourceFileNode
+      138_u8 => [] of FieldType,                                                                                                                                                                                        # SourceLineNode
+      139_u8 => [:location, :optional_node],                                                                                                                                                                            # SplatNode
+      140_u8 => [:node_array],                                                                                                                                                                                          # StatementsNode
+      141_u8 => [:optional_location, :location, :optional_location, :string],                                                                                                                                           # StringNode
+      142_u8 => [:location, :optional_location, :optional_node, :optional_location, :optional_node],                                                                                                                    # SuperNode
+      143_u8 => [:optional_location, :optional_location, :optional_location, :string],                                                                                                                                  # SymbolNode
+      144_u8 => [] of FieldType,                                                                                                                                                                                        # TrueNode
+      145_u8 => [:node_array, :location],                                                                                                                                                                               # UndefNode
+      146_u8 => [:location, :node, :optional_location, :optional_node, :optional_node, :optional_location],                                                                                                             # UnlessNode
+      147_u8 => [:location, :optional_location, :optional_location, :node, :optional_node],                                                                                                                             # UntilNode
+      148_u8 => [:location, :node_array, :optional_location, :optional_node],                                                                                                                                           # WhenNode
+      149_u8 => [:location, :optional_location, :optional_location, :node, :optional_node],                                                                                                                             # WhileNode
+      150_u8 => [:location, :location, :location, :string],                                                                                                                                                             # XStringNode
+      151_u8 => [:location, :optional_location, :optional_node, :optional_location],                                                                                                                                    # YieldNode
     } of UInt8 => Array(FieldType)
   end
 

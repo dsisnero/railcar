@@ -83,9 +83,9 @@ module Railcar
     private def default_type(node : Crystal::ASTNode?) : String?
       case node
       when Crystal::StringLiteral, Crystal::StringInterpolation then "String"
-      when Crystal::SymbolLiteral                              then "Symbol"
-      when Crystal::BoolLiteral                                then "Bool"
-      when Crystal::CharLiteral                                then "Char"
+      when Crystal::SymbolLiteral                               then "Symbol"
+      when Crystal::BoolLiteral                                 then "Bool"
+      when Crystal::CharLiteral                                 then "Char"
       when Crystal::NumberLiteral
         raw = node.as(Crystal::NumberLiteral).value
         (raw.includes?('.') || raw.includes?('e') || raw.includes?('E')) ? "Float64" : "Int32"

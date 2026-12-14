@@ -141,7 +141,7 @@ module Railcar
       # Collect typed bodies from each invocation's target_defs
       invocations.each do |id, call|
         targets = call.target_defs
-        next unless targets && !targets.empty?
+        next if targets.nil? || targets.empty?
         @typed_bodies[id] = targets.first.body
       end
 
@@ -336,13 +336,13 @@ module Railcar
     private def default_for(crystal_type : String) : String
       base = crystal_type.chomp("?")
       case base
-      when "String"  then "\"\""
+      when "String" then "\"\""
       when "Int32", "Int64", "Float32", "Float64"
         "0"
-      when "Bool"    then "false"
-      when "Time"    then "Time.utc"
-      when "Bytes"   then "Bytes.new(0)"
-      else                "nil.as(#{crystal_type})"
+      when "Bool"  then "false"
+      when "Time"  then "Time.utc"
+      when "Bytes" then "Bytes.new(0)"
+      else              "nil.as(#{crystal_type})"
       end
     end
   end

@@ -133,7 +133,7 @@ module Railcar
 
     # Build controller AST using the full Crystal filter chain
     private def build_controller_ast(info : ControllerInfo, controller_name : String,
-                                      model_names : Array(String)) : Crystal::ASTNode?
+                                     model_names : Array(String)) : Crystal::ASTNode?
       source_path = File.join(rails_dir, "app/controllers/#{controller_name}_controller.rb")
       return nil unless File.exists?(source_path)
 
@@ -301,6 +301,5 @@ module Railcar
 
       args
     end
-
   end
 end

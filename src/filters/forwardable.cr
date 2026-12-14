@@ -60,7 +60,7 @@ module Railcar
     end
 
     # def_delegators :@border, :vertical, :horizontal
-    #   => delegate vertical, horizontal, to: @border
+    # => delegate vertical, horizontal, to: @border
     private def lower_delegators(node : Crystal::Call) : Crystal::ASTNode?
       return nil if node.args.size < 2
       target = symbol_expression(node.args[0]) || return nil
@@ -77,7 +77,7 @@ module Railcar
     end
 
     # def_delegator :@border, :vertical, :vert
-    #   => delegate vertical, to: @border
+    # => delegate vertical, to: @border
     #      alias vert vertical
     private def lower_delegator(node : Crystal::Call) : Crystal::ASTNode?
       return nil if node.args.size < 2

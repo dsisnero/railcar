@@ -96,8 +96,7 @@ module Railcar
     # conditional or loop. Those are the ones Crystal can type without help.
     private def top_level_assignments(node : Crystal::ASTNode?) : Set(String)
       names = Set(String).new
-      statements = node.is_a?(Crystal::Expressions) ?
-        node.as(Crystal::Expressions).expressions : [node].compact
+      statements = node.is_a?(Crystal::Expressions) ? node.as(Crystal::Expressions).expressions : [node].compact
 
       statements.each do |statement|
         case statement
@@ -120,8 +119,7 @@ module Railcar
     # Ivars assigned from a value that reads the same ivar.
     private def circular_assignments(node : Crystal::ASTNode?) : Set(String)
       names = Set(String).new
-      statements = node.is_a?(Crystal::Expressions) ?
-        node.as(Crystal::Expressions).expressions : [node].compact
+      statements = node.is_a?(Crystal::Expressions) ? node.as(Crystal::Expressions).expressions : [node].compact
 
       statements.each do |statement|
         next unless statement.is_a?(Crystal::Assign)

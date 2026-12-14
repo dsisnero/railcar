@@ -143,8 +143,8 @@ module Railcar
           obj = part.obj
           obj_name = case obj
                      when Crystal::Call then obj.name
-                     when Crystal::Var then obj.name
-                     else nil
+                     when Crystal::Var  then obj.name
+                     else                    nil
                      end
           if obj_name && param_names.includes?(obj_name)
             # comment.article_id → article_id (call on self)
@@ -160,7 +160,7 @@ module Railcar
     end
 
     private def rewrite_self_refs(node : Crystal::StringInterpolation) : Crystal::StringInterpolation
-      node  # Already uses self references — pass through
+      node # Already uses self references — pass through
     end
 
     private def extract_string_from_tree(node : Crystal::ASTNode) : Crystal::ASTNode?

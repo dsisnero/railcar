@@ -37,25 +37,25 @@ module Railcar
       "attr_accessor" => "property",
       "attr_writer"   => "setter",
       # `fail` is Ruby's alias for `raise`.
-      "fail"        => "raise",
+      "fail" => "raise",
       # Crystal spells Enumerable#inject as reduce.
-      "inject"      => "reduce",
+      "inject" => "reduce",
       # Aliases Crystal does not define under the Ruby spelling.
-      "detect"      => "find",
-      "collect"     => "map",
-      "find_all"    => "select",
-      "key?"        => "has_key?",
-      "member?"     => "includes?",
-      "match?"      => "matches?",
+      "detect"   => "find",
+      "collect"  => "map",
+      "find_all" => "select",
+      "key?"     => "has_key?",
+      "member?"  => "includes?",
+      "match?"   => "matches?",
       # Ruby returns the first n / skips the first n; Crystal uses different
       # names for the same operations.
-      "filter_map"  => "compact_map",
+      "filter_map" => "compact_map",
       # Object identity in Crystal is same?.
       # For value types (Symbol, Integer) identity is equality; Crystal has no
       # Object#same? for them. `==` is correct there and close enough elsewhere.
-      "equal?"      => "==",
-      "take"        => "first",
-      "drop"        => "skip",
+      "equal?" => "==",
+      "take"   => "first",
+      "drop"   => "skip",
       # Compile-time introspection; Crystal has it under a different spelling.
       "respond_to?" => "responds_to?",
       # Crystal spells the current-directory magic constant in upper case.
@@ -90,8 +90,8 @@ module Railcar
     # iterator that does not respond to the Enumerable methods, but the
     # receiver itself does -- so the `each` hop is dropped.
     ENUMERATOR_METHODS = %w[inject reduce map select reject each_with_object
-                            sort_by group_by partition min_by max_by sum count
-                            any? all? none? find detect flat_map each_slice]
+      sort_by group_by partition min_by max_by sum count
+      any? all? none? find detect flat_map each_slice]
 
     def transform(node : Crystal::Call) : Crystal::ASTNode
       # Ruby's padding methods take a String pad; Crystal takes a Char. A

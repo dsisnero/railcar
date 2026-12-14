@@ -198,8 +198,8 @@ module Railcar
         pad(indent, "(Require #{node.string.inspect})")
       when Crystal::TypeDeclaration
         s = pad(indent, "(TypeDeclaration)") + "\n" +
-          emit(node.var, indent + 1) + "\n" +
-          emit(node.declared_type, indent + 1)
+            emit(node.var, indent + 1) + "\n" +
+            emit(node.declared_type, indent + 1)
         if val = node.value
           s += "\n" + emit(val, indent + 1)
         end

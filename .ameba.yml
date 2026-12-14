@@ -1,0 +1,77 @@
+# Ameba configuration for railcar.
+Version: "1.7.0-dev"
+
+Excluded:
+  - temp/**/*
+  - corpus/**/*
+  - lib/**/*
+  - build/**/*
+  - vendor/**/*
+  - spec/**/*
+  # The demo application produced by the Rails target, not the transpiler.
+  - src/app/**/*
+
+# Rules deliberately disabled, with reasons. Each flags something this project
+# does on purpose, so enabling it would mean changing the code to satisfy the
+# linter rather than to improve it.
+Lint/NotNil:
+  Enabled: false   # `not_nil!` is both a translation output and an internal
+                   # idiom: the nil-stripping filter exists to insert it.
+
+Naming/BlockParameterName:
+  Enabled: false   # AST walking uses short names (`|e|`, `|n|`) because the
+                   # type is obvious from the surrounding case, not the name.
+
+Metrics/CyclomaticComplexity:
+  Enabled: false   # The translator is one large case over Prism node types by
+                   # design; splitting it would obscure the mapping.
+
+Naming/QueryBoolMethods:
+  Enabled: false   # Renaming these properties changes their public reader
+                   # names for no behavioural gain.
+
+Naming/PredicateName:
+  Enabled: false   # `is_foo?` is the spelling used throughout the extractors.
+
+# Pre-existing dead assignments in code that is not currently being changed.
+# Clearing them is a separate, mechanical change; listing the files here keeps
+# the rule active for new code without blocking unrelated work. Note that the
+# one in crystal_emitter may be a real bug (a computed value never used) rather
+# than dead code, and deserves its own triage.
+Lint/UselessAssign:
+  Excluded:
+    - src/filters/buf_to_interpolation.cr
+    - src/filters/form_to_html.cr
+    - src/generator/crystal_emitter.cr
+    - src/generator/erb_converter.cr
+    - src/generator/semantic_analyzer.cr
+    - src/runtime/turbo_broadcast.cr
+
+Lint/ShadowingOuterLocalVar:
+  Excluded:
+    - src/generator/controller_extractor.cr
+    - src/generator/model_extractor.cr
+
+# Style-only rules. Each is a preference, not a defect, and following it here
+# would mean rewriting working code for no behavioural gain.
+Performance/ChainedCallWithNoBang:
+  Enabled: false   # Suggests `uniq!`/`sort!` over `uniq`/`sort`. Those change
+                   # the return type (`self` vs a new array), and applying the
+                   # suggestion across the codebase broke the build once already.
+
+Style/VerboseBlock:
+  Enabled: false
+Style/ParenthesesAroundCondition:
+  Enabled: false
+Style/IsAFilter:
+  Enabled: false
+Performance/MinMaxAfterMap:
+  Enabled: false
+Style/RedundantReturn:
+  Enabled: false
+
+# The emitted app's runtime keeps named block parameters so the type
+# restriction documents the API, even where the body uses `yield`.
+Lint/UnusedBlockArgument:
+  Excluded:
+    - src/runtime/**/*

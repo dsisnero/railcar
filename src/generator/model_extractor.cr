@@ -6,13 +6,13 @@ require "../prism/deserializer"
 
 module Railcar
   record Association,
-    kind : Symbol,          # :has_many, :belongs_to, :has_one
-    name : String,          # :comments, :article
+    kind : Symbol, # :has_many, :belongs_to, :has_one
+    name : String, # :comments, :article
     options : Hash(String, String) = {} of String => String
 
   record Validation,
     field : String,
-    kind : String,          # "presence", "length", etc.
+    kind : String, # "presence", "length", etc.
     options : Hash(String, String) = {} of String => String
 
   record ModelInfo,
@@ -53,7 +53,7 @@ module Railcar
       superclass = case sc = klass.superclass
                    when Prism::ConstantReadNode then sc.name
                    when Prism::ConstantPathNode then sc.full_path
-                   else "ApplicationRecord"
+                   else                              "ApplicationRecord"
                    end
 
       associations = [] of Association
@@ -90,7 +90,7 @@ module Railcar
 
       name = case arg = args[0]
              when Prism::SymbolNode then arg.value
-             else return nil
+             else                        return nil
              end
 
       options = {} of String => String
@@ -100,14 +100,14 @@ module Railcar
           next unless el.is_a?(Prism::AssocNode)
           key = case k = el.key
                 when Prism::SymbolNode then k.value
-                else next
+                else                        next
                 end
           val = case v = el.value_node
-                when Prism::SymbolNode  then v.value
-                when Prism::StringNode  then v.value
+                when Prism::SymbolNode then v.value
+                when Prism::StringNode then v.value
                 when Prism::TrueNode   then "true"
                 when Prism::FalseNode  then "false"
-                else next
+                else                        next
                 end
           options[key] = val
         end
@@ -122,7 +122,7 @@ module Railcar
 
       field = case arg = args[0]
               when Prism::SymbolNode then arg.value
-              else return
+              else                        return
               end
 
       # Remaining args are keyword options specifying validation types
@@ -132,7 +132,7 @@ module Railcar
           next unless el.is_a?(Prism::AssocNode)
           key = case k = el.key
                 when Prism::SymbolNode then k.value
-                else next
+                else                        next
                 end
 
           case key
@@ -164,15 +164,15 @@ module Railcar
           next unless el.is_a?(Prism::AssocNode)
           key = case k = el.key
                 when Prism::SymbolNode then k.value
-                else next
+                else                        next
                 end
           val = case v = el.value_node
                 when Prism::IntegerNode then v.value.to_s
-                when Prism::TrueNode   then "true"
-                when Prism::FalseNode  then "false"
+                when Prism::TrueNode    then "true"
+                when Prism::FalseNode   then "false"
                 when Prism::StringNode  then v.value
                 when Prism::SymbolNode  then v.value
-                else next
+                else                         next
                 end
           options[key] = val
         end

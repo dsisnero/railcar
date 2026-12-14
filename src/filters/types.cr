@@ -13,8 +13,8 @@ module Railcar
   module Types
     ARITHMETIC = %w[+ - * / % **]
     COMPARISON = %w[< <= > >= == != ===]
-    STRINGY = %w[upcase downcase strip lstrip rstrip capitalize reverse
-                 chomp sub gsub split chars include? start_with? end_with?]
+    STRINGY    = %w[upcase downcase strip lstrip rstrip capitalize reverse
+      chomp sub gsub split chars include? start_with? end_with?]
 
     def self.number_type(node : Crystal::NumberLiteral) : String
       raw = node.value
@@ -27,11 +27,11 @@ module Railcar
 
       case node
       when Crystal::StringLiteral, Crystal::StringInterpolation then "String"
-      when Crystal::SymbolLiteral                              then "Symbol"
-      when Crystal::BoolLiteral                                then "Bool"
-      when Crystal::NilLiteral                                 then "Nil"
-      when Crystal::NumberLiteral                              then number_type(node)
-      when Crystal::Path                                       then node.names.last
+      when Crystal::SymbolLiteral                               then "Symbol"
+      when Crystal::BoolLiteral                                 then "Bool"
+      when Crystal::NilLiteral                                  then "Nil"
+      when Crystal::NumberLiteral                               then number_type(node)
+      when Crystal::Path                                        then node.names.last
       when Crystal::ArrayLiteral
         elements = node.elements.compact_map { |e| infer(e) }.uniq
         elements.size == 1 ? "Array(#{elements.first})" : nil
@@ -47,11 +47,11 @@ module Railcar
       end
 
       case node.name
-      when "to_s"    then "String"
-      when "to_i"    then "Int32"
-      when "to_f"    then "Float64"
-      when "to_sym"  then "Symbol"
-      when "abs"     then infer(node.obj)
+      when "to_s"                   then "String"
+      when "to_i"                   then "Int32"
+      when "to_f"                   then "Float64"
+      when "to_sym"                 then "Symbol"
+      when "abs"                    then infer(node.obj)
       when "round", "ceil", "floor" then infer(node.obj)
       when "+", "-", "*", "/", "%", "**"
         operands = [] of Crystal::ASTNode

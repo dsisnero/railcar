@@ -25,7 +25,7 @@ module Railcar
       case test_type
       when "model"      then convert_model_test(stmts)
       when "controller" then convert_controller_test(stmts)
-      else ""
+      else                   ""
       end
     end
 
@@ -222,10 +222,10 @@ module Railcar
           [Crystal::Assign.new(Crystal::Var.new(stmt.name), map_node(stmt.value)).as(Crystal::ASTNode)]
         when Prism::CallNode
           case stmt.name
-          when "get"    then build_http_call(stmt, "GET")
-          when "post"   then build_http_call(stmt, "POST")
-          when "patch"  then build_http_call(stmt, "PATCH")
-          when "delete" then build_http_call(stmt, "DELETE")
+          when "get"                  then build_http_call(stmt, "GET")
+          when "post"                 then build_http_call(stmt, "POST")
+          when "patch"                then build_http_call(stmt, "PATCH")
+          when "delete"               then build_http_call(stmt, "DELETE")
           when "assert_response"      then build_response_assertion(stmt)
           when "assert_redirected_to" then wrap(build_should(Crystal::Var.new("response.status_code"), "eq", Crystal::NumberLiteral.new("302")))
           when "assert_select"        then build_assert_select(stmt)
@@ -360,7 +360,7 @@ module Railcar
                  when "success"              then 200
                  when "unprocessable_entity" then 422
                  when "redirect"             then 302
-                 else 200
+                 else                             200
                  end
                else 200
                end

@@ -62,16 +62,16 @@ module Railcar
           note_fallback(node)
         end
         node.entries.each { |e| fill_remaining(e.key); fill_remaining(e.value) }
-      when Crystal::Expressions                                then node.expressions.each { |e| fill_remaining(e) }
+      when Crystal::Expressions then node.expressions.each { |e| fill_remaining(e) }
       when Crystal::Def
         node.args.each { |arg| fill_remaining(arg.default_value) }
         fill_remaining(node.body)
-      when Crystal::ClassDef, Crystal::ModuleDef               then fill_remaining(node.body)
-      when Crystal::Assign                                     then fill_remaining(node.value)
-      when Crystal::OpAssign                                   then fill_remaining(node.value)
-      when Crystal::MultiAssign                                then node.values.each { |v| fill_remaining(v) }
-      when Crystal::If, Crystal::Unless                        then fill_remaining(node.then); fill_remaining(node.else)
-      when Crystal::While, Crystal::Until                      then fill_remaining(node.body)
+      when Crystal::ClassDef, Crystal::ModuleDef then fill_remaining(node.body)
+      when Crystal::Assign                       then fill_remaining(node.value)
+      when Crystal::OpAssign                     then fill_remaining(node.value)
+      when Crystal::MultiAssign                  then node.values.each { |v| fill_remaining(v) }
+      when Crystal::If, Crystal::Unless          then fill_remaining(node.then); fill_remaining(node.else)
+      when Crystal::While, Crystal::Until        then fill_remaining(node.body)
       when Crystal::Case
         fill_remaining(node.cond)
         node.whens.each { |w| fill_remaining(w.body) }
@@ -81,13 +81,13 @@ module Railcar
         node.rescues.try &.each { |r| fill_remaining(r.body) }
         fill_remaining(node.else)
         fill_remaining(node.ensure)
-      when Crystal::Block                                      then fill_remaining(node.body)
-      when Crystal::StringInterpolation                        then node.expressions.each { |e| fill_remaining(e) }
+      when Crystal::Block               then fill_remaining(node.body)
+      when Crystal::StringInterpolation then node.expressions.each { |e| fill_remaining(e) }
       when Crystal::Or, Crystal::And
         fill_remaining(node.left)
         fill_remaining(node.right)
-      when Crystal::Return                                     then fill_remaining(node.exp)
-      when Crystal::Yield                                      then node.exps.each { |e| fill_remaining(e) }
+      when Crystal::Return then fill_remaining(node.exp)
+      when Crystal::Yield  then node.exps.each { |e| fill_remaining(e) }
       when Crystal::Call
         fill_remaining(node.obj)
         node.args.each { |a| fill_remaining(a) }
@@ -266,8 +266,7 @@ module Railcar
       base = type.ends_with?(" | Nil") ? type.byte_slice(0, type.bytesize - 6) : type
       case literal
       when Crystal::ArrayLiteral
-        element = base.starts_with?("Array(") && base.ends_with?(")") ?
-          base.byte_slice(6, base.bytesize - 7) : base
+        element = base.starts_with?("Array(") && base.ends_with?(")") ? base.byte_slice(6, base.bytesize - 7) : base
         literal.of = type_node(element)
       when Crystal::HashLiteral
         if base.starts_with?("Hash(") && base.ends_with?(")")
@@ -295,9 +294,9 @@ module Railcar
     private def infer_type(node : Crystal::ASTNode) : String?
       case node
       when Crystal::StringLiteral, Crystal::StringInterpolation then "String"
-      when Crystal::SymbolLiteral                              then "Symbol"
-      when Crystal::BoolLiteral                                then "Bool"
-      when Crystal::NumberLiteral                              then number_type(node)
+      when Crystal::SymbolLiteral                               then "Symbol"
+      when Crystal::BoolLiteral                                 then "Bool"
+      when Crystal::NumberLiteral                               then number_type(node)
       when Crystal::ArrayLiteral
         element = common_type(node.elements)
         element ? "Array(#{element})" : nil
@@ -331,17 +330,17 @@ module Railcar
           end
         end
         return nil
-      # Arithmetic on a numeric literal is almost always numeric. A wrong guess
-      # fails loudly at compile time rather than silently, because Crystal
-      # rejects the literal type at the assignment.
+        # Arithmetic on a numeric literal is almost always numeric. A wrong guess
+        # fails loudly at compile time rather than silently, because Crystal
+        # rejects the literal type at the assignment.
       when "+", "-", "*", "/", "%", "**"
         numeric_type(node)
-      when "to_s"        then "String"
-      when "to_sym"      then "Symbol"
-      when "to_i"        then "Int32"
-      when "to_f"        then "Float64"
-      when "split"       then "Array(String)"
-      when "chars"       then "Array(Char)"
+      when "to_s"   then "String"
+      when "to_sym" then "Symbol"
+      when "to_i"   then "Int32"
+      when "to_f"   then "Float64"
+      when "split"  then "Array(String)"
+      when "chars"  then "Array(Char)"
       when "upcase", "downcase", "strip", "capitalize",
            "reverse", "ljust", "rjust", "center", "chomp"
         "String"
@@ -405,8 +404,7 @@ module Railcar
           file = loc.try(&.filename).try(&.to_s) || ""
           Notes.record("EmptyCollectionLiteral", file,
             loc.try(&.line_number) || 0, loc.try(&.column_number) || 0)
-          type = pending.literal.is_a?(Crystal::HashLiteral) ?
-            "Hash(Symbol, #{Railcar::Prelude::ANY})" : "Array(#{Railcar::Prelude::ANY})"
+          type = pending.literal.is_a?(Crystal::HashLiteral) ? "Hash(Symbol, #{Railcar::Prelude::ANY})" : "Array(#{Railcar::Prelude::ANY})"
         end
 
         # Evidence inherited from a parameter annotation is a whole container
@@ -416,8 +414,7 @@ module Railcar
 
         case literal = pending.literal
         when Crystal::ArrayLiteral
-          element = base.starts_with?("Array(") && base.ends_with?(")") ?
-            base.byte_slice(6, base.bytesize - 7) : base
+          element = base.starts_with?("Array(") && base.ends_with?(")") ? base.byte_slice(6, base.bytesize - 7) : base
           literal.of = type_node(element)
         when Crystal::HashLiteral
           if base.starts_with?("Hash(") && base.ends_with?(")")

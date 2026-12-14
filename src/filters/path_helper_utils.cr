@@ -36,9 +36,9 @@ module Railcar
     private def extract_resource_name(node : Crystal::ASTNode) : String
       case node
       when Crystal::InstanceVar then node.name.lchop("@")
-      when Crystal::Var then node.name
-      when Crystal::Call then node.name
-      else node.to_s
+      when Crystal::Var         then node.name
+      when Crystal::Call        then node.name
+      else                           node.to_s
       end
     end
   end

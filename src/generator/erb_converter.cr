@@ -22,7 +22,7 @@ module Railcar
     end
 
     def self.convert(source : String, template_name : String, controller : String,
-                      view_filters : Array(Crystal::Transformer) = [] of Crystal::Transformer) : String
+                     view_filters : Array(Crystal::Transformer) = [] of Crystal::Transformer) : String
       new(template_name, controller).convert(source, view_filters: view_filters)
     end
 
@@ -72,7 +72,7 @@ module Railcar
         if target.is_a?(Crystal::Var) && target.name == "_buf" && node.op == "+"
           case val = node.value
           when Crystal::StringLiteral then io << val.value
-          else io << "<%= " << val.to_s << " %>"
+          else                             io << "<%= " << val.to_s << " %>"
           end
         else
           io << "<% " << node.to_s << " %>\n"
@@ -83,7 +83,7 @@ module Railcar
           case node.name
           when "append=" then emit_buf_output(node, io)
           when "to_s"    then nil
-          else io << "<% " << node.to_s << " %>\n"
+          else                io << "<% " << node.to_s << " %>\n"
           end
         elsif node.block
           # Call with block (e.g., errors.each do |error| ... end)
@@ -359,7 +359,7 @@ module Railcar
       case arg
       when Crystal::SymbolLiteral then arg.value
       when Crystal::StringLiteral then arg.value
-      else nil
+      else                             nil
       end
     end
 

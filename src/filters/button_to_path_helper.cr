@@ -41,7 +41,7 @@ module Railcar
                 key_name = case entry.key
                            when Crystal::SymbolLiteral then entry.key.as(Crystal::SymbolLiteral).value
                            when Crystal::StringLiteral then entry.key.as(Crystal::StringLiteral).value
-                           else entry.key.to_s
+                           else                             entry.key.to_s
                            end
                 new_named << Crystal::NamedArgument.new("data_#{key_name}", entry.value).as(Crystal::NamedArgument)
               end

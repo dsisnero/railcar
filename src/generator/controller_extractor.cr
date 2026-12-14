@@ -53,7 +53,7 @@ module Railcar
       superclass = case sc = klass.superclass
                    when Prism::ConstantReadNode then sc.name
                    when Prism::ConstantPathNode then sc.full_path
-                   else "ApplicationController"
+                   else                              "ApplicationController"
                    end
 
       before_actions = [] of BeforeAction
@@ -92,7 +92,7 @@ module Railcar
 
       method_name = case arg = args[0]
                     when Prism::SymbolNode then arg.value
-                    else return nil
+                    else                        return nil
                     end
 
       only = nil

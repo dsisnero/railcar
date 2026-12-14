@@ -155,7 +155,7 @@ module Railcar
                    when "show"  then Crystal::Call.new(Crystal::Var.new(singular), "title")
                    when "new"   then Crystal::StringLiteral.new("New #{singular}")
                    when "edit"  then Crystal::StringLiteral.new("Editing #{singular}")
-                   else Crystal::StringLiteral.new(action_name.capitalize)
+                   else              Crystal::StringLiteral.new(action_name.capitalize)
                    end
 
       ecr_path = "src/views/#{controller_name}/#{action_name}.ecr"

@@ -52,7 +52,7 @@ module Railcar
     # Render this record's partial. Override in generated models
     # with the actual ECR embed.
     def render_broadcast_partial : String
-      ""  # Base implementation — generated models override this
+      "" # Base implementation — generated models override this
     end
   end
 end

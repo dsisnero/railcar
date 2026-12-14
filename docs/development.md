@@ -1,6 +1,33 @@
 # Developing Railcar
 
-This is the day-to-day reference for working on railcar itself — build commands, debugging tools, recipes. For the bigger picture, see [ARCHITECTURE.md](ARCHITECTURE.md); for user-facing capabilities, see [README.md](README.md).
+This is the day-to-day reference for working on railcar itself — build commands, debugging tools, recipes. For the bigger picture, see [ARCHITECTURE.md](architecture.md); for user-facing capabilities, see [README.md](../README.md).
+
+## What this is, and how it ships
+
+A Ruby → Crystal transpiler, forked from
+[rubys/railcar](https://github.com/rubys/railcar). Upstream converts a Rails app
+into one of six languages; this fork has one target and a larger goal: any Ruby.
+
+**Distribution target: a Crystal shard.** The audience is Crystal developers —
+people who have Crystal, want to port Ruby code into their language, and expect
+`shards install` rather than `gem install`.
+
+Three consequences worth knowing before packaging work:
+
+- The tool **must be requireable without side effects**. The library entry point
+  is `src/railcar.cr`; `src/cli.cr` is a thin binary on top of it. Requiring the
+  library must not parse `ARGV` or build anything.
+- The build currently needs **Ruby**, only to locate prism's C sources for
+  `libprism`. A Crystal developer may not have Ruby at all, so vendoring prism
+  (MIT, ~2.7MB of `src/` + `include/`) is the intended fix.
+- `crystal-db` and `crystal-sqlite3` are dependencies of the **emitted app's**
+  runtime templates, not of the transpiler. They belong in
+  `development_dependencies` so a shard consumer does not pull a database
+  driver for nothing.
+
+At runtime the binary is self-contained: `libprism` is linked statically and
+there is no Ruby dependency (`otool -L build/railcar` shows only Crystal's
+usual libs).
 
 ## Build & test
 
@@ -101,7 +128,7 @@ Useful when a spec assertion fails and you want to see the actual AST shape rath
 
 ## Adding a new filter
 
-Summary (full detail in [ARCHITECTURE.md](ARCHITECTURE.md#writing-a-new-filter)):
+Summary (full detail in [ARCHITECTURE.md](architecture.md#writing-a-new-filter)):
 
 1. Create `src/filters/my_filter.cr` subclassing `Crystal::Transformer`
 2. Override `transform` for the node types you care about
@@ -129,8 +156,31 @@ The planned ordering of architectural work is in the most recent conversation co
 6. Generated runtime (write Rails semantics once in Crystal, transpile per target)
 7. Framework targets (Phoenix/Django/Next.js) and SFC targets (Svelte/LiveView)
 
+## Why this is hard
+
+Crystal is statically typed; Ruby is not. The work splits into three layers with
+very different costs, and knowing which one you are in decides the fix:
+
+1. **Syntax** — finite. Prism node types with no translation yet. Mechanical,
+   each one a small mapping, verified against Ruby.
+2. **Stdlib and naming** — large but bounded. A rename (`inject`/`reduce`), a
+   shim where Crystal lacks the behaviour (`Array#pack`), or a marker where the
+   semantics genuinely differ (Ruby's `/m` vs Crystal's `MULTILINE`).
+3. **Dynamicity** — unbounded unless designed for. `send`, `define_method` with
+   a runtime name, `eval`, open classes. Crystal's `macro method_missing(call)`
+   covers the common `method_missing` shape at compile time; string `eval` has
+   no equivalent at all.
+
+A port that looks stalled is usually stuck in layer 3, where no amount of
+mapping helps — the honest output there is a marker, not a workaround.
+
+Current shape of the work, measured rather than estimated: the eight-gem corpus
+spans ~130k lines and three of five driver gems are blocked on things outside
+the translator (framework APIs, union typing), while the mechanical layer is
+close to done for modern Ruby code.
+
 ## See also
 
-- [README.md](README.md) — what railcar does and who it's for
-- [ARCHITECTURE.md](ARCHITECTURE.md) — pipeline, components, filter pattern
+- [README.md](../README.md) — what railcar does and who it's for
+- [ARCHITECTURE.md](architecture.md) — pipeline, components, filter pattern
 - [ruby2js](https://github.com/ruby2js/ruby2js) — the sibling project this one grew out of

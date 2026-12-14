@@ -40,19 +40,19 @@ require "../filters/redirect_to_response"
 # are registered here — filters that need controller/model names, view helper
 # sets, etc. are applied by their owning generator and aren't useful standalone.
 FILTERS = {
-  "InstanceVarToLocal"   => ->{ Railcar::InstanceVarToLocal.new.as(Crystal::Transformer) },
-  "RailsHelpers"         => ->{ Railcar::RailsHelpers.new.as(Crystal::Transformer) },
-  "LinkToPathHelper"     => ->{ Railcar::LinkToPathHelper.new.as(Crystal::Transformer) },
-  "ButtonToPathHelper"   => ->{ Railcar::ButtonToPathHelper.new.as(Crystal::Transformer) },
-  "RenderToPartial"      => ->{ Railcar::RenderToPartial.new.as(Crystal::Transformer) },
-  "TurboStreamConnect"   => ->{ Railcar::TurboStreamConnect.new.as(Crystal::Transformer) },
-  "ViewCleanup"          => ->{ Railcar::ViewCleanup.new.as(Crystal::Transformer) },
-  "BufToInterpolation"   => ->{ Railcar::BufToInterpolation.new.as(Crystal::Transformer) },
-  "StripTurboStream"     => ->{ Railcar::StripTurboStream.new.as(Crystal::Transformer) },
-  "StripCallbacks"       => ->{ Railcar::StripCallbacks.new.as(Crystal::Transformer) },
-  "RespondToHTML"        => ->{ Railcar::RespondToHTML.new.as(Crystal::Transformer) },
-  "ParamsExpect"         => ->{ Railcar::ParamsExpect.new.as(Crystal::Transformer) },
-  "StrongParams"         => ->{ Railcar::StrongParams.new.as(Crystal::Transformer) },
+  "InstanceVarToLocal" => -> { Railcar::InstanceVarToLocal.new.as(Crystal::Transformer) },
+  "RailsHelpers"       => -> { Railcar::RailsHelpers.new.as(Crystal::Transformer) },
+  "LinkToPathHelper"   => -> { Railcar::LinkToPathHelper.new.as(Crystal::Transformer) },
+  "ButtonToPathHelper" => -> { Railcar::ButtonToPathHelper.new.as(Crystal::Transformer) },
+  "RenderToPartial"    => -> { Railcar::RenderToPartial.new.as(Crystal::Transformer) },
+  "TurboStreamConnect" => -> { Railcar::TurboStreamConnect.new.as(Crystal::Transformer) },
+  "ViewCleanup"        => -> { Railcar::ViewCleanup.new.as(Crystal::Transformer) },
+  "BufToInterpolation" => -> { Railcar::BufToInterpolation.new.as(Crystal::Transformer) },
+  "StripTurboStream"   => -> { Railcar::StripTurboStream.new.as(Crystal::Transformer) },
+  "StripCallbacks"     => -> { Railcar::StripCallbacks.new.as(Crystal::Transformer) },
+  "RespondToHTML"      => -> { Railcar::RespondToHTML.new.as(Crystal::Transformer) },
+  "ParamsExpect"       => -> { Railcar::ParamsExpect.new.as(Crystal::Transformer) },
+  "StrongParams"       => -> { Railcar::StrongParams.new.as(Crystal::Transformer) },
 } of String => Proc(Crystal::Transformer)
 
 module RailcarAst
@@ -204,7 +204,7 @@ module RailcarAst
   end
 
   private def self.apply_filters(ast : Crystal::ASTNode,
-                                  names : Array(String)) : Crystal::ASTNode?
+                                 names : Array(String)) : Crystal::ASTNode?
     names.each do |name|
       factory = FILTERS[name]?
       unless factory
@@ -270,7 +270,7 @@ module RailcarAst
 
   # Walks the AST and prints each node whose class name matches.
   private def self.print_matches(ast : Crystal::ASTNode, klass : String,
-                                  opts : Options) : Nil
+                                 opts : Options) : Nil
     count = 0
     walk(ast) do |node|
       short = node.class.name.split("::").last

@@ -75,5 +75,4 @@ class Railcar::Errors
   def has_key?(field : String) : Bool
     @data.has_key?(field)
   end
-
 end

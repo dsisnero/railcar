@@ -34,7 +34,7 @@ module Railcar
   def self.rails_model_dsl?(node : Crystal::ASTNode) : Bool
     return false unless node.is_a?(Crystal::Call)
     call = node.as(Crystal::Call)
-    return false if call.obj  # has a receiver — not a DSL call
+    return false if call.obj # has a receiver — not a DSL call
     RAILS_MODEL_DSL.includes?(call.name)
   end
 

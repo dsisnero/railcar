@@ -27,7 +27,7 @@ module Railcar
 
     private def consolidate_buf_ops(exprs : Crystal::Expressions) : Crystal::ASTNode
       result = [] of Crystal::ASTNode
-      buf_run = [] of Crystal::ASTNode  # accumulates consecutive _buf ops
+      buf_run = [] of Crystal::ASTNode # accumulates consecutive _buf ops
 
       exprs.expressions.each do |expr|
         if buf_op?(expr)

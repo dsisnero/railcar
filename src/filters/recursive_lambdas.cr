@@ -157,17 +157,17 @@ module Railcar
       when Crystal::ProcLiteral
         references?(node.as(Crystal::ProcLiteral).def.body, name)
       when Crystal::Expressions
-        found = node.as(Crystal::Expressions).expressions.any? { |e| references?(e, name) }
+        node.as(Crystal::Expressions).expressions.any? { |e| references?(e, name) }
       when Crystal::Call
         call = node.as(Crystal::Call)
-        found = references?(call.obj, name) ||
-                call.args.any? { |a| references?(a, name) } ||
-                references?(call.block.try(&.body), name)
+        references?(call.obj, name) ||
+          call.args.any? { |a| references?(a, name) } ||
+          references?(call.block.try(&.body), name)
       when Crystal::Assign
-        found = references?(node.as(Crystal::Assign).value, name)
+        references?(node.as(Crystal::Assign).value, name)
       when Crystal::If, Crystal::Unless
         n = node
-        found = references?(n.cond, name) || references?(n.then, name) || references?(n.else, name)
+        references?(n.cond, name) || references?(n.then, name) || references?(n.else, name)
       when Crystal::Block
         references?(node.as(Crystal::Block).body, name)
       else

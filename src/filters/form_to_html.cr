@@ -28,6 +28,7 @@ require "../generator/inflector"
 module Railcar
   class FormToHTML < Crystal::Transformer
     include CrystalAST::Builder
+
     # Transform _buf.append= form_with(...) do |form| ... end
     # into a sequence of _buf += "..." string operations
     def transform(node : Crystal::Call) : Crystal::ASTNode
@@ -245,7 +246,7 @@ module Railcar
       case arg
       when Crystal::SymbolLiteral then arg.value
       when Crystal::StringLiteral then arg.value
-      else nil
+      else                             nil
       end
     end
 

@@ -8,3 +8,7 @@ blog.db
 *.swp
 /corpus/
 /temp/
+.crystal-cache/
+
+# macOS AppleDouble metadata (this volume creates one per file)
+._*

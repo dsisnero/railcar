@@ -109,7 +109,7 @@ module Railcar
           decoded = Base64.decode_string(base64_part)
           JSON.parse(decoded).as_s
         rescue
-          signed  # Fall back to using it directly
+          signed # Fall back to using it directly
         end
 
         subscribe(ws, channel_name, identifier)

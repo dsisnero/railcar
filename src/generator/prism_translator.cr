@@ -84,7 +84,6 @@ module Railcar
       # --- Program structure ---
       when Prism::ProgramNode
         translate(node.statements)
-
       when Prism::StatementsNode
         # Ruby's `private` on its own line toggles visibility for everything
         # after it. Crystal's `private` is a per-definition modifier, so a bare
@@ -110,7 +109,7 @@ module Railcar
           locate(Crystal::Expressions.new(translated), node)
         end
 
-      # --- Classes and methods ---
+        # --- Classes and methods ---
       when Prism::ClassNode
         superclass = node.superclass ? translate(node.superclass.not_nil!) : nil
         # Ruby's BasicObject is the minimal root; Crystal's implicit root plays
@@ -130,7 +129,6 @@ module Railcar
           body: body,
           superclass: superclass.as?(Crystal::ASTNode)
         ), node)
-
       when Prism::DefNode
         body = node.body ? translate(node.body.not_nil!) : Crystal::Nop.new
         receiver = node.receiver ? translate(node.receiver.not_nil!) : nil
@@ -158,10 +156,9 @@ module Railcar
 
         crystal_def
 
-      # --- Method calls ---
+        # --- Method calls ---
       when Prism::CallNode
         translate_call(node)
-
       when Prism::ArgumentsNode
         # ArgumentsNode is typically unwrapped by the parent
         if node.arguments.size == 1
@@ -169,26 +166,23 @@ module Railcar
         else
           locate(Crystal::Expressions.new(node.arguments.map { |a| translate(a) }), node)
         end
-
-      # --- Blocks ---
+        # --- Blocks ---
       when Prism::BlockNode
         args, prelude = build_block_parameters(node.parameters)
         body = node.body ? translate(node.body.not_nil!) : Crystal::Nop.new
         body = Crystal::Expressions.new(prelude + [body.as(Crystal::ASTNode)]) unless prelude.empty?
         locate(Crystal::Block.new(args: args, body: body), node)
 
-      # --- Lambdas ---
+        # --- Lambdas ---
       when Prism::LambdaNode
-        params = node.locals.map { |name| Crystal::Var.new(name) }
         body = node.body ? translate(node.body.not_nil!) : Crystal::Nop.new
         # Crystal doesn't have -> syntax for procs in the same way
         # Translate as a block-like construct (ProcLiteral)
         locate(Crystal::ProcLiteral.new(Crystal::Def.new("->", node.locals.map { |n| Crystal::Arg.new(n) }, body: body)), node)
 
-      # --- Literals ---
+        # --- Literals ---
       when Prism::StringNode
         locate(Crystal::StringLiteral.new(node.value), node)
-
       when Prism::InterpolatedStringNode
         parts = node.parts.map do |part|
           case part
@@ -200,24 +194,20 @@ module Railcar
         end
         locate(Crystal::StringInterpolation.new(parts), node)
 
-      # `#{...}` inside a string or regex. Handled on its own so interpolation
-      # works in every container (string, regex, symbol, xstring) rather than
-      # only the one that had a special case inlined.
+        # `#{...}` inside a string or regex. Handled on its own so interpolation
+        # works in every container (string, regex, symbol, xstring) rather than
+        # only the one that had a special case inlined.
       when Prism::EmbeddedStatementsNode
         translate_embedded_statements(node)
-
-      # Crystal has no interpolated-symbol literal; a string converted with
-      # to_sym is the same value.
-      # `defined?` is a compile-time question in Ruby that Crystal answers with
-      # different primitives depending on what is being asked.
+        # Crystal has no interpolated-symbol literal; a string converted with
+        # to_sym is the same value.
+        # `defined?` is a compile-time question in Ruby that Crystal answers with
+        # different primitives depending on what is being asked.
       when Prism::DefinedNode
         translate_defined(node)
-
       when Prism::InterpolatedSymbolNode
         parts = node.parts.map do |part|
-          part.is_a?(Prism::StringNode) ?
-            locate(Crystal::StringLiteral.new(part.as(Prism::StringNode).value), part).as(Crystal::ASTNode) :
-            translate(part)
+          part.is_a?(Prism::StringNode) ? locate(Crystal::StringLiteral.new(part.as(Prism::StringNode).value), part).as(Crystal::ASTNode) : translate(part)
         end
         # Crystal symbols are compile-time constants with no runtime
         # equivalent, so an interpolated symbol cannot be produced. The
@@ -227,78 +217,62 @@ module Railcar
         result = locate(Crystal::StringInterpolation.new(parts), node)
         Notes.tag(result, note)
         result
-
       when Prism::SourceFileNode
         # Prism is called without a filepath, so the node's own value is empty.
         # The translator knows which file it is reading, which is what Ruby's
         # __FILE__ means.
         filepath = @filename.empty? ? node.filepath : @filename
         locate(Crystal::StringLiteral.new(filepath), node)
-
       when Prism::SourceLineNode
         locate(Crystal::NumberLiteral.new(location_for(node).line_number.to_s), node)
-
       when Prism::SymbolNode
         locate(Crystal::SymbolLiteral.new(node.value), node)
-
       when Prism::IntegerNode
         locate(Crystal::NumberLiteral.new(node.value.to_s), node)
-
       when Prism::FloatNode
         locate(Crystal::NumberLiteral.new(node.value.to_s), node)
-
       when Prism::TrueNode
         locate(Crystal::BoolLiteral.new(true), node)
-
       when Prism::FalseNode
         locate(Crystal::BoolLiteral.new(false), node)
-
       when Prism::NilNode
         locate(Crystal::NilLiteral.new, node)
-
       when Prism::SelfNode
         locate(Crystal::Var.new("self"), node)
-
-      # --- Variables ---
+        # --- Variables ---
       when Prism::LocalVariableReadNode
         locate(Crystal::Var.new(node.name), node)
-
       when Prism::LocalVariableWriteNode
         locate(Crystal::Assign.new(
           locate(Crystal::Var.new(node.name), node),
           translate(node.value)
         ), node)
-
       when Prism::LocalVariableOperatorWriteNode
         locate(Crystal::OpAssign.new(
           locate(Crystal::Var.new(node.name), node),
           node.operator,
           translate(node.value)
         ), node)
-
       when Prism::InstanceVariableReadNode
         locate(Crystal::InstanceVar.new(node.name), node)
-
       when Prism::InstanceVariableWriteNode
         locate(Crystal::Assign.new(
           locate(Crystal::InstanceVar.new(node.name), node),
           translate(node.value)
         ), node)
-
-      # --- Constants ---
+        # --- Constants ---
       when Prism::ConstantReadNode
         # Ruby's abstract numeric classes have no bare Crystal equivalent; the
         # concrete type is what every use of them means.
         name = case node.name
                when "Integer" then "Int32"
                when "Float"   then "Float64"
-               # Ruby's standard error root is Crystal's Exception.
+                 # Ruby's standard error root is Crystal's Exception.
                when "StandardError" then "Exception"
                when "RuntimeError"  then "Exception"
-               else                node.name
+               else                      node.name
                end
         locate(Crystal::Path.new(name), node)
-
       when Prism::ConstantPathNode
         full = node.full_path
         # Ruby's numeric constants live on the concrete type in Crystal.
@@ -306,42 +280,34 @@ module Railcar
         full = "Float64::NAN" if full == "Float::NAN"
         locate(Crystal::Path.new(full.split("::")), node)
 
-      # --- Collections ---
+        # --- Collections ---
       when Prism::ArrayNode
         locate(Crystal::ArrayLiteral.new(node.elements.map { |e| translate(e) }), node)
-
       when Prism::HashNode
         locate(translate_hash(node.elements), node)
-
       when Prism::KeywordHashNode
         locate(translate_hash(node.elements), node)
-
       when Prism::AssocNode
         # Standalone AssocNode shouldn't appear, but handle gracefully
         locate(Crystal::Expressions.new([translate(node.key), translate(node.value_node)]), node)
-
       when Prism::AndNode
         locate(Crystal::And.new(translate(node.left), translate(node.right)), node)
-
       when Prism::OrNode
         locate(Crystal::Or.new(translate(node.left), translate(node.right)), node)
-
       when Prism::UnlessNode
         cond = translate(node.predicate)
         then_body = node.statements ? translate(node.statements.not_nil!) : Crystal::Nop.new
         else_body = node.else_clause ? translate(node.else_clause.not_nil!) : nil
         locate(Crystal::Unless.new(cond, then_body, else_body), node)
-
       when Prism::ReturnNode
         locate(Crystal::Return.new(translate_return_arguments(node.arguments)), node)
-
       when Prism::RangeNode
         from = node.left ? translate(node.left.not_nil!) : Crystal::NilLiteral.new
         to = node.right ? translate(node.right.not_nil!) : Crystal::NilLiteral.new
         exclusive = source_slice(node.operator_start, node.operator_length).starts_with?("...")
         locate(Crystal::RangeLiteral.new(from, to, exclusive), node)
 
-      # --- Control flow ---
+        # --- Control flow ---
       when Prism::IfNode
         cond = translate(node.condition)
         then_body = node.then_body ? translate(node.then_body.not_nil!) : Crystal::Nop.new
@@ -356,22 +322,20 @@ module Railcar
                       nil
                     end
         locate(Crystal::If.new(cond, then_body, else_body), node)
-
       when Prism::ElseNode
         node.body ? translate(node.body.not_nil!) : Crystal::Nop.new
-
-      # `class << self` has no Crystal form, but its meaning for a port is
-      # "these are class methods". The body is emitted with every definition
-      # given a `self` receiver, which is how Crystal spells that.
+        # `class << self` has no Crystal form, but its meaning for a port is
+        # "these are class methods". The body is emitted with every definition
+        # given a `self` receiver, which is how Crystal spells that.
       when Prism::SingletonClassNode
         body = node.body ? translate(node.body.not_nil!) : Crystal::Nop.new
         demote_to_class_methods(body)
         locate(body, node)
 
-      # Ruby's `alias new old`. Crystal's `alias` keyword is for *type* aliases
-      # only, so a method alias has to become a forwarding definition:
-      #
-      #   alias << add_row   =>   def <<(*args); add_row(*args); end
+        # Ruby's `alias new old`. Crystal's `alias` keyword is for *type* aliases
+        # only, so a method alias has to become a forwarding definition:
+        #
+        #   alias << add_row   =>   def <<(*args); add_row(*args); end
       when Prism::AliasMethodNode
         new_name = node.new_name.as?(Prism::SymbolNode)
         old_name = node.old_name.as?(Prism::SymbolNode)
@@ -388,12 +352,11 @@ module Railcar
           result
         end
 
-      # A clause reached on its own still translates to its statements, rather
-      # than being reported as dropped.
+        # A clause reached on its own still translates to its statements, rather
+        # than being reported as dropped.
       when Prism::EnsureNode
         node.statements ? translate(node.statements.not_nil!) : Crystal::Nop.new
-
-      # --- Control flow with direct Crystal equivalents ---
+        # --- Control flow with direct Crystal equivalents ---
 
       when Prism::CaseNode
         cond = node.predicate ? translate(node.predicate.not_nil!) : nil
@@ -414,7 +377,6 @@ module Railcar
                       translate(clause)
                     end
         locate(Crystal::Case.new(cond, whens, else_body, false), node)
-
       when Prism::BeginNode
         body = node.statements ? translate(node.statements.not_nil!) : Crystal::Nop.new
         rescues = [] of Crystal::Rescue
@@ -426,8 +388,8 @@ module Railcar
             # Crystal's Rescue takes the variable's *name*, not a node.
             name = case reference = rescue_node.reference
                    when Prism::LocalVariableTargetNode then reference.name
-                   when Nil then nil
-                   else ""
+                   when Nil                            then nil
+                   else                                     ""
                    end
             rescues << Crystal::Rescue.new(
               rescue_node.statements ? translate(rescue_node.statements.not_nil!) : nil,
@@ -440,60 +402,50 @@ module Railcar
                     when Prism::ElseNode
                       clause.body ? translate(clause.body.not_nil!) : nil
                     when Nil then nil
-                    else translate(clause)
+                    else          translate(clause)
                     end
         ensure_body = case clause = node.ensure_clause
                       when Prism::EnsureNode
                         clause.statements ? translate(clause.statements.not_nil!) : nil
                       when Nil then nil
-                      else translate(clause)
+                      else          translate(clause)
                       end
         locate(Crystal::ExceptionHandler.new(body, rescues, else_body, ensure_body), node)
-
       when Prism::WhileNode
         body = node.statements ? translate(node.statements.not_nil!) : Crystal::Nop.new
         locate(Crystal::While.new(translate(node.predicate), body), node)
-
       when Prism::UntilNode
         body = node.statements ? translate(node.statements.not_nil!) : Crystal::Nop.new
         locate(Crystal::Until.new(translate(node.predicate), body), node)
-
       when Prism::NextNode
         locate(Crystal::Next.new(single_expression(node.arguments)), node)
-
       when Prism::BreakNode
         locate(Crystal::Break.new(single_expression(node.arguments)), node)
-
       when Prism::YieldNode
         exps = case arguments = node.arguments
                when Prism::ArgumentsNode then arguments.arguments.map { |a| translate(a) }
-               when Nil then [] of Crystal::ASTNode
-               else [translate(arguments)]
+               when Nil                  then [] of Crystal::ASTNode
+               else                           [translate(arguments)]
                end
         locate(Crystal::Yield.new(exps), node)
 
-      # --- Operator assignment: all of these are native Crystal ---
-
+        # --- Operator assignment: all of these are native Crystal ---
       when Prism::LocalVariableOrWriteNode
         locate(Crystal::OpAssign.new(
           locate(Crystal::Var.new(node.name), node), "||",
           translate(node.value)), node)
-
       when Prism::LocalVariableAndWriteNode
         locate(Crystal::OpAssign.new(
           locate(Crystal::Var.new(node.name), node), "&&",
           translate(node.value)), node)
-
       when Prism::InstanceVariableOrWriteNode
         locate(Crystal::OpAssign.new(
           locate(Crystal::InstanceVar.new(node.name), node), "||",
           translate(node.value)), node)
-
       when Prism::InstanceVariableOperatorWriteNode
         locate(Crystal::OpAssign.new(
           locate(Crystal::InstanceVar.new(node.name), node), node.operator,
           translate(node.value)), node)
-
       when Prism::CallOperatorWriteNode
         target = if receiver = node.receiver
                    locate(Crystal::Call.new(translate(receiver), node.read_name), node)
@@ -501,65 +453,54 @@ module Railcar
                    locate(Crystal::Call.new(nil, node.read_name), node)
                  end
         locate(Crystal::OpAssign.new(target, node.operator, translate(node.value)), node)
-
       when Prism::IndexOrWriteNode
         locate(Crystal::OpAssign.new(index_target(node.receiver, node.arguments, node),
           "||", translate(node.value)), node)
-
       when Prism::IndexOperatorWriteNode
         locate(Crystal::OpAssign.new(index_target(node.receiver, node.arguments, node),
           node.operator, translate(node.value)), node)
-
-      # $1..$9 read the last regex match's captures. Crystal keeps the match in
-      # $~, so `$1` is `$~[1]`.
-      # `self.attr` as an assignment target: a method call with no arguments,
-      # which Crystal prints as `self.attr` and accepts on the left of `=`.
+        # $1..$9 read the last regex match's captures. Crystal keeps the match in
+        # $~, so `$1` is `$~[1]`.
+        # `self.attr` as an assignment target: a method call with no arguments,
+        # which Crystal prints as `self.attr` and accepts on the left of `=`.
       when Prism::CallTargetNode
         # Prism names the writer (`a=`); Crystal's assignment syntax uses the
         # reader spelling, and its printer appends `=` for a name that ends in
         # one -- so the suffix is stripped here.
         name = node.name.ends_with?("=") ? node.name[0...-1] : node.name
         locate(Crystal::Call.new(translate(node.receiver), name), node)
-
       when Prism::NumberedReferenceReadNode
         capture = Crystal::Call.new(
           Crystal::Global.new("$~"), "[]",
           [Crystal::NumberLiteral.new(node.number.to_s).as(Crystal::ASTNode)])
         locate(capture, node)
-
       when Prism::ClassVariableReadNode
         locate(Crystal::ClassVar.new(node.name), node)
-
       when Prism::ClassVariableWriteNode
         locate(Crystal::Assign.new(
           locate(Crystal::ClassVar.new(node.name), node),
           translate(node.value)), node)
-
       when Prism::ClassVariableOrWriteNode
         locate(Crystal::OpAssign.new(
           locate(Crystal::ClassVar.new(node.name), node), "||",
           translate(node.value)), node)
-
       when Prism::ClassVariableOperatorWriteNode
         locate(Crystal::OpAssign.new(
           locate(Crystal::ClassVar.new(node.name), node), node.operator,
           translate(node.value)), node)
-
       when Prism::ModuleNode
         body = node.body ? translate(node.body.not_nil!) : Crystal::Nop.new
         locate(Crystal::ModuleDef.new(constant_path_for(node.constant_path), body: body), node)
-
       when Prism::ConstantWriteNode
         target = locate(Crystal::Path.new(node.name), node)
         locate(Crystal::Assign.new(target, translate(node.value)), node)
 
-      # Crystal represents `super` as a call named "super", so both forms map
-      # straight across. Dropping a bare `super` silently loses whatever the
-      # parent initializer did, which is how every ivar in a subclass ends up
-      # uninitialized.
+        # Crystal represents `super` as a call named "super", so both forms map
+        # straight across. Dropping a bare `super` silently loses whatever the
+        # parent initializer did, which is how every ivar in a subclass ends up
+        # uninitialized.
       when Prism::ForwardingSuperNode
         locate(Crystal::Call.new(nil, "super"), node)
-
       when Prism::SuperNode
         args = case arguments = node.arguments
                when nil
@@ -572,30 +513,22 @@ module Railcar
         call = Crystal::Call.new(nil, "super", args)
         call.block = node.block ? translate(node.block.not_nil!).as(Crystal::Block) : nil
         locate(call, node)
-
       when Prism::MultiWriteNode
         translate_multi_write(node)
-
       when Prism::LocalVariableTargetNode
         locate(Crystal::Var.new(node.name), node)
-
       when Prism::InstanceVariableTargetNode
         locate(Crystal::InstanceVar.new(node.name), node)
-
       when Prism::ConstantTargetNode
         locate(Crystal::Path.new(node.name), node)
-
       when Prism::SplatNode
         expr = node.expression ? translate(node.expression.not_nil!) : Crystal::Var.new("")
         locate(Crystal::Splat.new(expr), node)
-
       when Prism::RegularExpressionNode
         translate_regex(node)
-
       when Prism::InterpolatedRegularExpressionNode
         translate_interpolated_regex(node)
-
-      # --- Containers ---
+        # --- Containers ---
       when Prism::ParenthesesNode
         if body = node.body
           expr = Crystal::Expressions.new([translate(body)] of Crystal::ASTNode)
@@ -604,8 +537,7 @@ module Railcar
         else
           Crystal::Nop.new
         end
-
-      # --- Generic fallback ---
+        # --- Generic fallback ---
       when Prism::GenericNode
         # No explicit handler. Emit the children as a sequence (the best
         # approximation available) and record what was lost, so the generated
@@ -625,7 +557,6 @@ module Railcar
         note = record_note(type_name, node)
         Notes.tag(result, note)
         result
-
       else
         type_name = node.class.name.split("::").last
         note = record_note(type_name, node)
@@ -635,11 +566,11 @@ module Railcar
       end
     end
 
-    DYNAMIC_DISPATCH = %w[send __send__ public_send]
+    DYNAMIC_DISPATCH        = %w[send __send__ public_send]
     RUNTIME_METAPROGRAMMING = %w[define_method define_singleton_method method_method
-                                 instance_variable_get instance_variable_set
-                                 instance_variables define_method
-                                 instance_eval class_eval module_eval eval]
+      instance_variable_get instance_variable_set
+      instance_variables define_method
+      instance_eval class_eval module_eval eval]
 
     private def metaprogramming_kind(name : String) : String?
       return "DynamicDispatch" if DYNAMIC_DISPATCH.includes?(name)
@@ -700,9 +631,7 @@ module Railcar
       if node.name == "define_method" && node.block.is_a?(Prism::BlockNode) &&
          (name_node = node.arg_nodes.first?) && name_node.is_a?(Prism::SymbolNode)
         block = node.block.as(Prism::BlockNode)
-        args = block.parameters.is_a?(Prism::BlockParametersNode) ?
-          build_block_parameters(block.parameters)[0].map { |v| Crystal::Arg.new(v.name) } :
-          [] of Crystal::Arg
+        args = block.parameters.is_a?(Prism::BlockParametersNode) ? build_block_parameters(block.parameters)[0].map { |v| Crystal::Arg.new(v.name) } : [] of Crystal::Arg
         body = block.body ? translate(block.body.not_nil!) : Crystal::Nop.new
         return locate(Crystal::Def.new(name_node.as(Prism::SymbolNode).value, args, body: body), node)
       end
@@ -738,8 +667,7 @@ module Railcar
                   body = receiver.as(Prism::ParenthesesNode).body
                   if body.is_a?(Prism::StatementsNode)
                     statements = body.as(Prism::StatementsNode).body
-                    statements.size == 1 && statements[0].is_a?(Prism::RangeNode) ?
-                      statements[0] : nil
+                    statements.size == 1 && statements[0].is_a?(Prism::RangeNode) ? statements[0] : nil
                   end
                 end
         if range
@@ -1008,8 +936,8 @@ module Railcar
       obj = receiver ? translate(receiver) : nil
       args = case arguments
              when Prism::ArgumentsNode then arguments.arguments.map { |a| translate(a) }
-             when Nil then [] of Crystal::ASTNode
-             else [translate(arguments)]
+             when Nil                  then [] of Crystal::ASTNode
+             else                           [translate(arguments)]
              end
       locate(Crystal::Call.new(obj, "[]", args), node)
     end
@@ -1064,8 +992,8 @@ module Railcar
     # Ruby's /m means "dot matches newline" while Crystal's MULTILINE means
     # "^ and $ match line boundaries". Crystal exposes no DOTALL, so /m cannot
     # be represented; it is reported rather than approximated.
-    REGEX_IGNORE_CASE = 4_u32
-    REGEX_EXTENDED    = 8_u32
+    REGEX_IGNORE_CASE =  4_u32
+    REGEX_EXTENDED    =  8_u32
     REGEX_MULTI_LINE  = 16_u32
 
     private def regex_options(flags : UInt32, node : Prism::Node) : Regex::Options
@@ -1185,13 +1113,13 @@ module Railcar
       when Prism::SplatNode
         inner = node.expression ? multi_target(node.expression.not_nil!) : Crystal::Var.new("")
         Crystal::Splat.new(inner)
-      when Prism::LocalVariableTargetNode      then Crystal::Var.new(node.name)
-      when Prism::InstanceVariableTargetNode   then Crystal::InstanceVar.new(node.name)
-      when Prism::ConstantTargetNode           then Crystal::Path.new(node.name)
+      when Prism::LocalVariableTargetNode    then Crystal::Var.new(node.name)
+      when Prism::InstanceVariableTargetNode then Crystal::InstanceVar.new(node.name)
+      when Prism::ConstantTargetNode         then Crystal::Path.new(node.name)
       when Prism::MultiTargetNode
         # Nested destructuring has no direct Crystal form; take the inner names.
         node.lefts.first?.try { |inner| multi_target(inner) } || Crystal::Var.new("")
-      when Prism::ImplicitRestNode             then Crystal::Var.new("")
+      when Prism::ImplicitRestNode then Crystal::Var.new("")
       else
         translate(node)
       end

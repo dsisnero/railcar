@@ -89,16 +89,12 @@ class BlogApp
     when {"GET", "/"}
       response.status_code = 302
       response.headers["Location"] = "/articles"
-
     when {"GET", "/articles"}
       articles_index(response)
-
     when {"GET", "/articles/new"}
       articles_new(response)
-
     when {"POST", "/articles"}
       articles_create(response, params)
-
     else
       # Pattern matching for parameterized routes
       if match = path.match(%r{^/articles/(\d+)/comments/(\d+)$})

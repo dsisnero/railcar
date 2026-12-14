@@ -15,6 +15,7 @@ module Railcar
       Log.debug { "  #{sql}" }
     end
   end
+
   # Validation error with per-field messages
   class ValidationError < Exception
     getter errors : Errors
@@ -269,7 +270,7 @@ module Railcar
         def self.validate_presence_{{field.id}}(record : self)
           val = record.attributes[{{field.id.stringify}}]?
           if val.nil? || (val.is_a?(String) && val.empty?)
-            
+
             record.errors.add({{field.id.stringify}}, "can't be blank")
           end
         end
@@ -282,7 +283,7 @@ module Railcar
           if val.is_a?(String)
             {% if options[:length][:minimum] %}
               if val.size < {{options[:length][:minimum]}}
-                
+
                 record.errors.add({{field.id.stringify}}, "is too short (minimum is {{options[:length][:minimum]}} characters)")
               end
             {% end %}
@@ -327,7 +328,7 @@ module Railcar
       def self.validate_belongs_to_{{name.id}}(record : self)
         fk_val = record.attributes[{{fk}}]?
         if fk_val.nil?
-          
+
           record.errors.add({{name.id.stringify}}, "must exist")
         end
       end
@@ -424,7 +425,6 @@ module Railcar
 
     def run_after_destroy_callbacks
     end
-
 
     private def do_insert
       allowed = allowed_columns

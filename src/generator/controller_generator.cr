@@ -151,7 +151,7 @@ module Railcar
         when "redirect_to" then build_redirect(node)
         when "respond_to"  then build_respond_to(node, action_name)
         when "render"      then build_render(node, action_name)
-        else [map_call(node).as(Crystal::ASTNode)]
+        else                    [map_call(node).as(Crystal::ASTNode)]
         end
       when Prism::IfNode
         [build_if(node, action_name).as(Crystal::ASTNode)]
@@ -243,7 +243,7 @@ module Railcar
       template = case args[0]?
                  when Prism::SymbolNode then args[0].as(Prism::SymbolNode).value
                  when Prism::StringNode then args[0].as(Prism::StringNode).value
-                 else action_name
+                 else                        action_name
                  end
 
       status = extract_keyword_string(args, "status")
@@ -341,7 +341,7 @@ module Railcar
               when "show"  then "#{singular}.title"
               when "new"   then "New #{CrystalEmitter.classify(singular)}"
               when "edit"  then "Edit #{CrystalEmitter.classify(singular)}"
-              else action_name.capitalize
+              else              action_name.capitalize
               end
       build_layout_call(title, action_name)
     end

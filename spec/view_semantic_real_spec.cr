@@ -135,7 +135,7 @@ describe "ViewSemanticAnalyzer on real blog views" do
       return_type: Crystal::Path.new("String"))
 
     analyzer = Railcar::ViewSemanticAnalyzer.new(Railcar.app_for_analyzer_spec)
-    analyzer.partial_names = ["article"]  # render @articles → render_article_partial
+    analyzer.partial_names = ["article"] # render @articles → render_article_partial
     analyzer.add_view("articles/index", view_def)
     analyzer.analyze.should be_true
   end

@@ -236,13 +236,13 @@ module Railcar
         return "Any"
       end
       case ct
-      when "String"             then "String"
+      when "String" then "String"
       when "Int32", "Int64",
            "Float32", "Float64" then "Numeric"
-      when "Bool"               then "Bool"
-      when "Time"               then "Any" # no dedicated Time table yet
-      when "Bytes"              then "Any"
-      else                           ct # already a model name or similar
+      when "Bool"  then "Bool"
+      when "Time"  then "Any" # no dedicated Time table yet
+      when "Bytes" then "Any"
+      else              ct # already a model name or similar
       end
     end
 

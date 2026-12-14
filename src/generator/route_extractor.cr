@@ -8,22 +8,22 @@
 require "compiler/crystal/syntax"
 require "../prism/bindings"
 require "../prism/deserializer"
-require "../generator/crystal_emitter"  # for inflection
+require "../generator/crystal_emitter" # for inflection
 
 module Railcar
   # A single route entry
   record Route,
-    method : String,           # GET, POST, PATCH, DELETE
-    path : String,             # "/articles/:id"
-    controller : String,       # "articles"
-    action : String,           # "show"
-    name : String?             # route helper name, e.g. "article"
+    method : String,     # GET, POST, PATCH, DELETE
+    path : String,       # "/articles/:id"
+    controller : String, # "articles"
+    action : String,     # "show"
+    name : String?       # route helper name, e.g. "article"
 
   # A route path helper — language-agnostic data for generating helper functions.
   record RouteHelper,
-    name : String,               # "article", "articles", "new_article", "article_comment"
-    path : String,               # "/articles/:id", "/articles/:article_id/comments/:id"
-    params : Array(String)       # ["id"], ["article_id", "id"], []
+    name : String,         # "article", "articles", "new_article", "article_comment"
+    path : String,         # "/articles/:id", "/articles/:article_id/comments/:id"
+    params : Array(String) # ["id"], ["article_id", "id"], []
 
   # Extracted routes with helper info
   class RouteSet
@@ -118,7 +118,7 @@ module Railcar
 
       target = case arg = args[0]
                when Prism::StringNode then arg.value
-               else return
+               else                        return
                end
 
       parts = target.split("#")
@@ -133,7 +133,7 @@ module Railcar
 
       resource_name = case arg = args[0]
                       when Prism::SymbolNode then arg.value
-                      else return
+                      else                        return
                       end
 
       singular = CrystalEmitter.singularize(resource_name)
@@ -211,7 +211,7 @@ module Railcar
         when "edit"    then "edit_#{parent_singular}_#{singular}"
         when "update"  then "#{parent_singular}_#{singular}"
         when "destroy" then "#{parent_singular}_#{singular}"
-        else nil
+        else                nil
         end
       else
         case action
@@ -222,7 +222,7 @@ module Railcar
         when "edit"    then "edit_#{singular}"
         when "update"  then singular
         when "destroy" then singular
-        else nil
+        else                nil
         end
       end
     end

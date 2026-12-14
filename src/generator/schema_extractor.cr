@@ -59,7 +59,7 @@ module Railcar
       table_name = case arg = args[0]
                    when Prism::SymbolNode then arg.value
                    when Prism::StringNode then arg.value
-                   else return nil
+                   else                        return nil
                    end
 
       columns = [] of Column
@@ -116,7 +116,7 @@ module Railcar
       case node
       when Prism::SymbolNode then node.value
       when Prism::StringNode then node.value
-      else nil
+      else                        nil
       end
     end
 
@@ -129,13 +129,13 @@ module Railcar
           key = extract_symbol_or_string(el.key)
           next unless key
           val = case v = el.value_node
-                when Prism::TrueNode  then "true"
-                when Prism::FalseNode then "false"
-                when Prism::NilNode   then "nil"
-                when Prism::SymbolNode then v.value
-                when Prism::StringNode then v.value
+                when Prism::TrueNode    then "true"
+                when Prism::FalseNode   then "false"
+                when Prism::NilNode     then "nil"
+                when Prism::SymbolNode  then v.value
+                when Prism::StringNode  then v.value
                 when Prism::IntegerNode then v.value.to_s
-                else "?"
+                else                         "?"
                 end
           options[key] = val
         end
@@ -146,15 +146,15 @@ module Railcar
     # Map Rails column types to Crystal types
     def self.crystal_type(rail_type : String, nullable : Bool = false) : String
       base = case rail_type
-             when "string", "text"     then "String"
-             when "integer", "references" then "Int64"
-             when "float", "decimal"   then "Float64"
-             when "boolean"            then "Bool"
+             when "string", "text"           then "String"
+             when "integer", "references"    then "Int64"
+             when "float", "decimal"         then "Float64"
+             when "boolean"                  then "Bool"
              when "datetime", "date", "time" then "Time"
-             when "json", "jsonb"      then "String" # JSON stored as string for now
-             when "uuid"               then "String"
-             when "binary"             then "Bytes"
-             else "String"
+             when "json", "jsonb"            then "String" # JSON stored as string for now
+             when "uuid"                     then "String"
+             when "binary"                   then "Bytes"
+             else                                 "String"
              end
       nullable ? "#{base}?" : base
     end

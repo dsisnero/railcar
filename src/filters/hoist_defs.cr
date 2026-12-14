@@ -33,13 +33,11 @@ module Railcar
     # Expressions -- a detail worth stating because an early return on
     # `as?(Expressions)` made this pass silently do nothing.
     private def process(raw : Crystal::ASTNode) : Crystal::ASTNode
-      body = raw.is_a?(Crystal::Expressions) ?
-        raw.as(Crystal::Expressions) : Crystal::Expressions.new([raw.as(Crystal::ASTNode)])
+      body = raw.is_a?(Crystal::Expressions) ? raw.as(Crystal::Expressions) : Crystal::Expressions.new([raw.as(Crystal::ASTNode)])
 
       hoisted = [] of Crystal::ASTNode
       body.expressions = body.expressions.map do |statement|
-        statement.is_a?(Crystal::Def) ?
-          extract(statement.as(Crystal::Def), hoisted) : statement
+        statement.is_a?(Crystal::Def) ? extract(statement.as(Crystal::Def), hoisted) : statement
       end
 
       body.expressions = body.expressions + hoisted

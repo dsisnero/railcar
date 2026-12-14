@@ -315,7 +315,7 @@ ARGV.reject! do |arg|
       target = name
       true
     else
-      false  # keep unknown flags (future use)
+      false # keep unknown flags (future use)
     end
   else
     false

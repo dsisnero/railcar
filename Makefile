@@ -61,7 +61,19 @@ corpus: $(BUILD_DIR)/railcar
 census: $(BUILD_DIR)/railcar
 	ruby tools/corpus.rb census
 
+# Per-gem driver status: what each real gem needs next.
+report: $(BUILD_DIR)/railcar
+	ruby tools/corpus.rb report
+
+# Formatting and static checks.
+format:
+	crystal tool format src spec
+
+lint:
+	ameba src spec
+
 clean:
 	rm -rf $(BUILD_DIR)
+	rm -rf temp/*
 
-.PHONY: all test conformance conformance-update corpus census clean
+.PHONY: all test conformance conformance-update corpus census report format lint clean

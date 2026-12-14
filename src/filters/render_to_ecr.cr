@@ -43,7 +43,7 @@ module Railcar
       template = case args[0]?
                  when Crystal::SymbolLiteral then args[0].as(Crystal::SymbolLiteral).value
                  when Crystal::StringLiteral then args[0].as(Crystal::StringLiteral).value
-                 else return node
+                 else                             return node
                  end
 
       stmts = [] of Crystal::ASTNode

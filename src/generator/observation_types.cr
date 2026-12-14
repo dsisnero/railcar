@@ -193,13 +193,13 @@ module Railcar
 
     # Ruby class names that have a fixed Crystal spelling.
     SCALARS = {
-      "String"      => "String",
-      "Symbol"      => "Symbol",
-      "Integer"     => "Int32",
-      "Float"       => "Float64",
-      "TrueClass"   => "Bool",
-      "FalseClass"  => "Bool",
-      "NilClass"    => "Nil",
+      "String"     => "String",
+      "Symbol"     => "Symbol",
+      "Integer"    => "Int32",
+      "Float"      => "Float64",
+      "TrueClass"  => "Bool",
+      "FalseClass" => "Bool",
+      "NilClass"   => "Nil",
     }
 
     private def scalar_type(name : String) : String?

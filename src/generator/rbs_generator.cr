@@ -300,7 +300,7 @@ module Railcar
 
     private def infer_methods_for_controller(
       info : ControllerInfo,
-      stub_source : String
+      stub_source : String,
     ) : ControllerTypes
       # First try all methods together to get ivar types
       ivar_types = infer_all_methods(info, stub_source)
@@ -325,7 +325,7 @@ module Railcar
     # (same filters AppGenerator uses) to produce valid Crystal.
     private def infer_all_methods(
       info : ControllerInfo,
-      stub_source : String
+      stub_source : String,
     )
       return {} of String => String if rails_dir.empty?
 
@@ -377,7 +377,7 @@ module Railcar
       controller_name : String,
       method_name : String,
       body : Prism::Node,
-      stub_source : String
+      stub_source : String,
     ) : String?
       # Parse fresh stubs for each method — semantic analysis mutates
       # AST nodes in place, so they can't be reused across Programs.
@@ -431,7 +431,7 @@ module Railcar
     # after semantic analysis has been run.
     private def extract_ivar_types(
       program : Crystal::Program,
-      controller_name : String
+      controller_name : String,
     )
       ivar_types = {} of String => String
       controller_type = program.types[controller_name]?
@@ -483,7 +483,7 @@ module Railcar
     private def crystal_type_to_rbs(crystal_type : String) : String
       # Handle nullable types: (Foo | Nil) → Foo?
       if crystal_type.starts_with?("(") && crystal_type.ends_with?(")")
-        inner = crystal_type[1..-2]  # strip parens
+        inner = crystal_type[1..-2] # strip parens
         parts = inner.split(" | ")
         non_nil = parts.reject { |p| p == "Nil" }
         if non_nil.size == 1 && parts.size > non_nil.size
@@ -494,12 +494,12 @@ module Railcar
       end
 
       case crystal_type
-      when "Nil"             then "void"
-      when "Bool"            then "bool"
-      when "Int32", "Int64"  then "Integer"
+      when "Nil"                then "void"
+      when "Bool"               then "bool"
+      when "Int32", "Int64"     then "Integer"
       when "Float32", "Float64" then "Float"
-      when "String"          then "String"
-      when "Time"            then "Time"
+      when "String"             then "String"
+      when "Time"               then "Time"
       when /^Array\((.+)\)$/
         inner = crystal_type_to_rbs($1)
         "ActiveRecord::Relation[#{inner}]"
@@ -524,26 +524,26 @@ module Railcar
 
     private def rails_type_to_rbs(rails_type : String) : String
       case rails_type
-      when "string", "text"          then "String"
-      when "integer", "references"   then "Integer"
-      when "float", "decimal"        then "Float"
-      when "boolean"                 then "bool"
+      when "string", "text"           then "String"
+      when "integer", "references"    then "Integer"
+      when "float", "decimal"         then "Float"
+      when "boolean"                  then "bool"
       when "datetime", "date", "time" then "Time"
-      when "json", "jsonb"           then "untyped"
-      when "uuid"                    then "String"
-      when "binary"                  then "String"
-      else                                "untyped"
+      when "json", "jsonb"            then "untyped"
+      when "uuid"                     then "String"
+      when "binary"                   then "String"
+      else                                 "untyped"
       end
     end
 
     private def default_for(crystal_type : String) : String
       case crystal_type
-      when "String" then "\"\""
-      when "Int64"  then "0_i64"
+      when "String"  then "\"\""
+      when "Int64"   then "0_i64"
       when "Float64" then "0.0"
-      when "Bool"   then "false"
-      when "Time"   then "Time.utc"
-      else          "\"\""
+      when "Bool"    then "false"
+      when "Time"    then "Time.utc"
+      else                "\"\""
       end
     end
 
