@@ -58,6 +58,11 @@ GEMS = [
   # Rails-engine code: modern, idiomatic, and heavily framework-dependent.
   # Useful precisely because it exercises patterns the standalone gems do not,
   # and cannot be executed without ActiveRecord.
+  # Sequel: 311 files, 75k lines, 34 files with define_method and 9 with
+  # method_missing. The hardest real-world test available for a pure-Ruby gem,
+  # and a counterweight to solid_cache's clean result.
+  { name: "sequel", version: "5.0.0", tier: :census,
+    repo: "https://github.com/jeremyevans/sequel.git",      ref: "master" },
   { name: "solid_cache", version: "1.0.0",  tier: :census,
     repo: "https://github.com/rails/solid_cache.git",       ref: "main" },
   { name: "hexapdf",        version: "1.12.1", tier: :census, license: "AGPL-3.0",

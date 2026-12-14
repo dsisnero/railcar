@@ -329,6 +329,18 @@ module Prism
         skip_location
         node.value = read_node
         node
+      when 86 # InterpolatedSymbolNode: location?, node[], location?
+        node = InterpolatedSymbolNode.new
+        skip_optional_location
+        node.parts = read_node_array
+        skip_optional_location
+        node
+      when 137 # SourceFileNode: string
+        node = SourceFileNode.new
+        node.filepath = read_string
+        node
+      when 138 # SourceLineNode: (no fields)
+        SourceLineNode.new
       when 12 # BlockArgumentNode: node?, location
         node = BlockArgumentNode.new
         node.expression = read_optional_node

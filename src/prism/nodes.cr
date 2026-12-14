@@ -633,6 +633,23 @@ module Prism
   end
 
   # `&:method` -- the block shorthand, whose argument is a symbol.
+  class InterpolatedSymbolNode < Node
+    property parts : Array(Node) = [] of Node
+
+    def children : Array(Node)
+      parts
+    end
+  end
+
+  # __FILE__ and __LINE__ carry their value in the node: the filepath string and
+  # the source location respectively.
+  class SourceFileNode < Node
+    property filepath : String = ""
+  end
+
+  class SourceLineNode < Node
+  end
+
   class BlockArgumentNode < Node
     property expression : Node? = nil
 

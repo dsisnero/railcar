@@ -189,6 +189,33 @@ module Railcar
       when Prism::EmbeddedStatementsNode
         translate_embedded_statements(node)
 
+      # Crystal has no interpolated-symbol literal; a string converted with
+      # to_sym is the same value.
+      when Prism::InterpolatedSymbolNode
+        parts = node.parts.map do |part|
+          part.is_a?(Prism::StringNode) ?
+            locate(Crystal::StringLiteral.new(part.as(Prism::StringNode).value), part).as(Crystal::ASTNode) :
+            translate(part)
+        end
+        # Crystal symbols are compile-time constants with no runtime
+        # equivalent, so an interpolated symbol cannot be produced. The
+        # interpolated *string* is emitted instead: it is the same text, and
+        # most uses are as hash keys or DSL names where that is enough.
+        note = record_note("DynamicSymbol", node)
+        result = locate(Crystal::StringInterpolation.new(parts), node)
+        Notes.tag(result, note)
+        result
+
+      when Prism::SourceFileNode
+        # Prism is called without a filepath, so the node's own value is empty.
+        # The translator knows which file it is reading, which is what Ruby's
+        # __FILE__ means.
+        filepath = @filename.empty? ? node.filepath : @filename
+        locate(Crystal::StringLiteral.new(filepath), node)
+
+      when Prism::SourceLineNode
+        locate(Crystal::NumberLiteral.new(location_for(node).line_number.to_s), node)
+
       when Prism::SymbolNode
         locate(Crystal::SymbolLiteral.new(node.value), node)
 
