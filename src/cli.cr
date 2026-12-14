@@ -17,6 +17,8 @@ require "./filters/conditional_types"
 require "./filters/hoist_defs"
 require "./filters/recursive_lambdas"
 require "./filters/proc_literals"
+require "./filters/block_params"
+require "./filters/optional_blocks"
 require "./filters/top_level_includes"
 require "./filters/forwardable"
 require "./filters/module_functions"
@@ -118,6 +120,8 @@ def transpile(source : String, path : String, observations_path : String?,
   # After RecursiveLambdas so that call-site types are already applied to
   # recursive lambdas; this pass handles plain lambdas/procs and `->` literals.
   ast = ast.transform(Railcar::ProcLiterals.new)
+  ast = ast.transform(Railcar::BlockParams.new)
+  ast = ast.transform(Railcar::OptionalBlocks.new)
   ast = ast.transform(Railcar::MethodMissing.new)
   # Before ConstantHoist: a require guard wrapping a constant assignment must
   # be unwrapped first, or the assignments get hoisted out of both branches and

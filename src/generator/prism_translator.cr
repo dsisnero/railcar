@@ -139,8 +139,18 @@ module Railcar
         body = node.body ? translate(node.body.not_nil!) : Crystal::Nop.new
         receiver = node.receiver ? translate(node.receiver.not_nil!) : nil
         params = build_def_args(node.parameters)
+        block_arg = params[:block_arg]
         if block_name = params[:block_parameter]
-          body = BodyBlock.new(block_name).transform(body)
+          finder = BlockValueUse.new(block_name)
+          finder.transform(body)
+          if finder.used?
+            # The block variable is called, stored or forwarded as a value:
+            # Crystal can only pass it around if it is captured as a typed
+            # Proc parameter (BlockParams fills in the type).
+            block_arg = Crystal::Arg.new(block_name)
+          else
+            body = BodyBlock.new(block_name).transform(body)
+          end
         end
         prelude = params[:prelude]
         unless prelude.empty?
@@ -155,21 +165,9 @@ module Railcar
           body: body,
           receiver: receiver,
           splat_index: params[:splat_index],
-          block_arg: params[:block_arg],
+          block_arg: block_arg,
           double_splat: params[:double_splat])
-        crystal_def = locate(crystal_def, node)
-
-        # A method that both yields and tests block_given? is calling-optional in
-        # Ruby, but Crystal refuses to call a yielding method without a block --
-        # even inside a block_given? guard, and a block argument cannot have a
-        # default. This is a real divergence, so it is marked rather than
-        # silently emitted.
-        if yields_and_tests_block?(body)
-          note = record_note("OptionalBlockYield", node)
-          Notes.tag(crystal_def, note)
-        end
-
-        crystal_def
+        locate(crystal_def, node)
 
         # --- Method calls ---
       when Prism::CallNode
@@ -834,23 +832,28 @@ module Railcar
 
       # Handle block. Ruby's `&:method` shorthand becomes a block calling that
       # method on its implicit argument; dropping it silently compiled and
-      # produced `nums.map` instead of `nums.map(&.to_s)`.
-      block = case prism_block = node.block
-              when Prism::BlockNode
-                translate(prism_block).as(Crystal::Block)
-              when Prism::BlockArgumentNode
-                shorthand_block(prism_block.as(Prism::BlockArgumentNode))
-              when Nil
-                nil
-              else
-                nil
-              end
+      # produced `nums.map` instead of `nums.map(&.to_s)`. A forwarded `&proc`
+      # keeps its block_arg spelling, which Crystal also understands.
+      block = nil
+      block_arg = nil
+      case prism_block = node.block
+      when Prism::BlockNode
+        block = translate(prism_block).as(Crystal::Block)
+      when Prism::BlockArgumentNode
+        argument = prism_block.as(Prism::BlockArgumentNode)
+        if argument.expression.is_a?(Prism::SymbolNode)
+          block = shorthand_block(argument)
+        else
+          block_arg = argument.expression.try { |expr| translate(expr) }
+        end
+      end
 
       call = Crystal::Call.new(
         receiver,
         node.name,
         positional,
         block: block,
+        block_arg: block_arg,
         named_args: named.empty? ? nil : named
       )
       # Crystal's printer forces parentheses whenever a call has arguments
@@ -858,54 +861,6 @@ module Railcar
       # AST renders as. Writing our own printer is the only way to change that;
       # the parens are valid, formatter-stable Crystal, so they stay.
       locate(call, node)
-    end
-
-    # Does this body both yield and ask whether a block was given? Two separate
-    # walks rather than one that accumulates, because a recursive local lambda
-    # cannot refer to itself in Crystal -- the same restriction this translator
-    # lowers for Ruby code.
-    private def yields_and_tests_block?(node : Crystal::ASTNode?) : Bool
-      contains_yield?(node) && contains_block_given?(node)
-    end
-
-    private def contains_yield?(node : Crystal::ASTNode?) : Bool
-      return false unless node
-      case node
-      when Crystal::Yield
-        true
-      when Crystal::Expressions
-        node.as(Crystal::Expressions).expressions.any? { |e| contains_yield?(e) }
-      when Crystal::Call
-        call = node.as(Crystal::Call)
-        contains_yield?(call.obj) || call.args.any? { |a| contains_yield?(a) } ||
-          contains_yield?(call.block.try(&.body))
-      when Crystal::If, Crystal::Unless
-        contains_yield?(node.cond) || contains_yield?(node.then) || contains_yield?(node.else)
-      when Crystal::While, Crystal::Until, Crystal::Block
-        contains_yield?(node.body)
-      else
-        false
-      end
-    end
-
-    private def contains_block_given?(node : Crystal::ASTNode?) : Bool
-      return false unless node
-      case node
-      when Crystal::Call
-        call = node.as(Crystal::Call)
-        return true if call.name == "block_given?" && call.obj.nil?
-        contains_block_given?(call.obj) || call.args.any? { |a| contains_block_given?(a) } ||
-          contains_block_given?(call.block.try(&.body))
-      when Crystal::Expressions
-        node.as(Crystal::Expressions).expressions.any? { |e| contains_block_given?(e) }
-      when Crystal::If, Crystal::Unless
-        contains_block_given?(node.cond) || contains_block_given?(node.then) ||
-          contains_block_given?(node.else)
-      when Crystal::While, Crystal::Until, Crystal::Block
-        contains_block_given?(node.body)
-      else
-        false
-      end
     end
 
     # The three shapes `defined?` actually takes in real code:
@@ -1392,6 +1347,130 @@ module Railcar
       def transform(node : Crystal::Var) : Crystal::ASTNode
         return Crystal::Call.new(nil, "block_given?") if node.name == @name
         node
+      end
+
+      # `block.nil?` is the other truthiness spelling of `if block`; left as a
+      # method call it would become `block_given?.nil?`.
+      def transform(node : Crystal::Call) : Crystal::ASTNode
+        if node.name == "nil?" && node.args.empty? &&
+           (obj = node.obj).is_a?(Crystal::Var) &&
+           obj.as(Crystal::Var).name == @name
+          return Crystal::Not.new(Crystal::Call.new(nil, "block_given?"))
+        end
+        node.obj = node.obj.try(&.transform(self))
+        node.args = node.args.map { |a| a.transform(self).as(Crystal::ASTNode) }
+        node.named_args = node.named_args.try(&.map { |na|
+          Crystal::NamedArgument.new(na.name, na.value.transform(self)).as(Crystal::NamedArgument)
+        })
+        node.block = node.block.try(&.transform(self).as(Crystal::Block))
+        node.block_arg = node.block_arg.try(&.transform(self))
+        node
+      end
+    end
+
+    # Decides whether a Ruby `&blk` parameter is used as a truthiness probe
+    # (`if blk`, `blk.nil?`) or as a value (`blk.call`, passing `blk` on).
+    # Only the latter needs to capture the block as a Proc in Crystal.
+    class BlockValueUse < Crystal::Transformer
+      getter? used = false
+
+      def initialize(@name : String)
+      end
+
+      def transform(node : Crystal::Var) : Crystal::ASTNode
+        @used = true if node.name == @name
+        node
+      end
+
+      def transform(node : Crystal::If) : Crystal::ASTNode
+        node.cond = scan_condition(node.cond)
+        node.then = node.then.transform(self)
+        node.else = node.else.transform(self)
+        node
+      end
+
+      def transform(node : Crystal::Unless) : Crystal::ASTNode
+        node.cond = scan_condition(node.cond)
+        node.then = node.then.transform(self)
+        node.else = node.else.transform(self)
+        node
+      end
+
+      def transform(node : Crystal::While) : Crystal::ASTNode
+        node.cond = scan_condition(node.cond)
+        node.body = node.body.transform(self)
+        node
+      end
+
+      def transform(node : Crystal::Until) : Crystal::ASTNode
+        node.cond = scan_condition(node.cond)
+        node.body = node.body.transform(self)
+        node
+      end
+
+      def transform(node : Crystal::Not) : Crystal::ASTNode
+        node.exp = scan_condition(node.exp)
+        node
+      end
+
+      def transform(node : Crystal::And) : Crystal::ASTNode
+        node.left = scan_condition(node.left)
+        node.right = node.right.transform(self)
+        node
+      end
+
+      def transform(node : Crystal::Or) : Crystal::ASTNode
+        node.left = scan_condition(node.left)
+        node.right = node.right.transform(self)
+        node
+      end
+
+      def transform(node : Crystal::Call) : Crystal::ASTNode
+        if node.name == "nil?" && node.args.empty? &&
+           (obj = node.obj).is_a?(Crystal::Var) &&
+           obj.as(Crystal::Var).name == @name
+          return node
+        end
+        if (obj = node.obj).is_a?(Crystal::Var) && obj.as(Crystal::Var).name == @name
+          @used = true
+        else
+          node.obj = node.obj.try(&.transform(self))
+        end
+        node.args = node.args.map { |a| a.transform(self).as(Crystal::ASTNode) }
+        node.named_args = node.named_args.try(&.map { |na|
+          Crystal::NamedArgument.new(na.name, na.value.transform(self)).as(Crystal::NamedArgument)
+        })
+        node.block = node.block.try(&.transform(self).as(Crystal::Block))
+        node.block_arg = node.block_arg.try(&.transform(self))
+        node
+      end
+
+      private def scan_condition(node : Crystal::ASTNode) : Crystal::ASTNode
+        case node
+        when Crystal::Var
+          node
+        when Crystal::Not
+          node.exp = scan_condition(node.exp)
+          node
+        when Crystal::And
+          node.left = scan_condition(node.left)
+          node.right = scan_condition(node.right)
+          node
+        when Crystal::Or
+          node.left = scan_condition(node.left)
+          node.right = scan_condition(node.right)
+          node
+        when Crystal::Call
+          if node.name == "nil?" && node.args.empty? &&
+             (obj = node.obj).is_a?(Crystal::Var) &&
+             obj.as(Crystal::Var).name == @name
+            node
+          else
+            node.transform(self)
+          end
+        else
+          node.transform(self)
+        end
       end
     end
 

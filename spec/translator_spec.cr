@@ -98,6 +98,14 @@ describe Railcar::PrismTranslator do
     end
   end
 
+  describe "blocks and block arguments" do
+    it "turns block.nil? into !block_given?" do
+      result = translate("def guard(&blk)\n  blk.nil?\nend")
+      result.should contain "!block_given?"
+      result.should_not contain "block_given?.nil?"
+    end
+  end
+
   describe "multiple assignment" do
     it "destructures a nested group through a temporary" do
       result = translate("(c, d), e = [1, 2], 3")
