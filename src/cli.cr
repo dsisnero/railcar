@@ -5,6 +5,7 @@ require "./generator/prism_translator"
 require "./filters/ruby_methods"
 require "./filters/index_access"
 require "./filters/attribute_reads"
+require "./filters/ivar_annotations"
 require "./filters/recursive_lambdas"
 require "./filters/top_level_includes"
 require "./filters/forwardable"
@@ -62,6 +63,16 @@ end
 # uses, and the most direct way to see what the transpiler does with a file.
 # Runtime type observations (see tools/observe.rb). Optional: without them,
 # untyped parameters stay untyped.
+annotations_path = begin
+  index = ARGV.index("--annotations")
+  if index
+    value = ARGV[index + 1]?
+    ARGV.delete_at(index + 1)
+    ARGV.delete_at(index)
+    value
+  end
+end
+
 observations_path = begin
   index = ARGV.index("--observations")
   if index
@@ -84,6 +95,11 @@ if idx = ARGV.index("--emit")
 
   crystal = begin
     ast = Railcar::PrismTranslator.translate(source, path)
+    # Externally supplied instance variable types (tools/annotate.rb).
+    if path = annotations_path
+      ast = ast.transform(Railcar::IvarAnnotations.new(Railcar::IvarAnnotations.load(path)))
+    end
+
     # A self-referential lambda has no Crystal form as written.
     # Order matters: keyword folding runs first, or it would rewrite the
     # named argument in a call that a later pass generated.

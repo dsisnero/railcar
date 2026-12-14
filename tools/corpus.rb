@@ -30,6 +30,7 @@
 #   ruby tools/corpus.rb                  # fetch + census
 
 require "fileutils"
+require "json"
 require "open3"
 
 ROOT   = File.expand_path("..", __dir__)
@@ -140,7 +141,7 @@ def topsort(nodes, deps)
   order
 end
 
-def project(gem, dir)
+def project(gem, dir, annotations: nil)
   lib = File.join(dir, "lib")
   files = Dir.glob(File.join(lib, "**", "*.rb")).sort
   return { gem: gem, files: 0, status: "no lib files" } if files.empty?
@@ -181,6 +182,8 @@ def project(gem, dir)
   topsort(rel, deps).each do |r|
     emit_args = [RAILCAR, "--emit", File.join(lib, r)]
     emit_args += ["--observations", OBSERVATIONS] if OBSERVATIONS
+    annotations_path = annotations || ANNOTATIONS
+    emit_args += ["--annotations", annotations_path] if annotations_path
     stdout, stderr, status = Open3.capture3(*emit_args)
     next unless status.success?
     notes += stderr.scan(/^  T\d{3}/).size
@@ -195,6 +198,13 @@ def project(gem, dir)
   end
   parts.unshift("#{alias_line}\n") if alias_line
 
+  # A driver forces instantiation. Crystal infers instance variable types
+  # lazily, so a library can compile cleanly while every class it defines fails
+  # the moment something actually constructs one.
+  if DRIVER && File.exist?(DRIVER)
+    parts << "\n" + File.read(DRIVER)
+  end
+
   src = File.join(out, "amalgamated.cr")
   File.write(src, parts.join("\n"))
   File.write(File.join(out, "compile.log"), "")
@@ -206,13 +216,21 @@ def project(gem, dir)
   errors = err.lines.grep(/Error:/).map(&:strip).uniq
   { gem: gem, files: parts.size, notes: notes,
     status: status.success? ? "COMPILES" : "compile error",
-    error: errors.first, error_count: errors.size }
+    error: errors.first, error_count: errors.size, log: err }
 end
 
 command = ARGV[0] || "all"
 only    = ARGV[1]&.start_with?("--") ? nil : ARGV[1]
 OBSERVATIONS = begin
   idx = ARGV.index("--observations")
+  idx ? ARGV[idx + 1] : nil
+end
+ANNOTATIONS = begin
+  idx = ARGV.index("--annotations")
+  idx ? ARGV[idx + 1] : nil
+end
+DRIVER = begin
+  idx = ARGV.index("--driver")
   idx ? ARGV[idx + 1] : nil
 end
 
@@ -222,6 +240,64 @@ selected = only ? GEMS.select { |g| g[:name] == only } : GEMS
 abort "unknown gem #{only.inspect}; known: #{GEMS.map { |g| g[:name] }.join(", ")}" if selected.empty?
 
 selected.each { |g| fetch(g) } if %w[fetch all].include?(command)
+
+# --- annotation loop ----------------------------------------------------
+#
+# Crystal reports exactly which instance variable it cannot infer, so the
+# compiler can be used as an oracle: transpile, compile, read the names it
+# complains about, declare those, repeat. Each declaration is marked with the
+# compiler's own reason, so the result stays auditable.
+#
+# This does not make the program correct; it makes it compile. A Railcar::Any
+# annotation is an admission, not a fix, and the marker says so.
+def annotate(gem, dir, rounds: 15)
+  # Outside the per-gem output directory: project() wipes that on every run,
+  # which would delete the annotations between rounds.
+  map_path = File.join(ROOT, "build", "corpus", "#{gem[:name]}.annotations.json")
+  FileUtils.mkdir_p(File.dirname(map_path))
+  annotations = File.exist?(map_path) ? JSON.parse(File.read(map_path)) : {}
+
+  rounds.times do |round|
+    File.write(map_path, JSON.pretty_generate(annotations))
+    $ANNOTATIONS_OVERRIDE = map_path
+    r = project(gem, dir, annotations: map_path)
+    return { gem: gem, status: "COMPILES", rounds: round, annotations: annotations } if r[:error].nil?
+
+    found = parse_inference_errors(r[:log])
+    new_ones = found.reject { |(klass, ivar)| annotations.dig(klass, ivar) }
+    if new_ones.empty?
+      return { gem: gem, status: "stuck", error: r[:error], rounds: round, annotations: annotations }
+    end
+
+    new_ones.each do |(klass, ivar)|
+      (annotations[klass] ||= {})[ivar] = "Railcar::Any"
+    end
+  end
+
+  { gem: gem, status: "gave up", rounds: rounds, annotations: annotations }
+end
+
+# "can't infer the type of instance variable '@x' of A::B"
+# "instance variable '@x' of A::B was inferred to be Nil"
+def parse_inference_errors(log)
+  return [] if log.nil?
+  found = log.scan(/can't infer the type of instance variable '(@?\w+)' of ([A-Z]\w*(?:::[A-Z]\w*)*)/)
+  found += log.scan(/instance variable '(@?\w+)' of ([A-Z]\w*(?:::[A-Z]\w*)*) was inferred to be Nil/)
+  found.map { |ivar, klass| [klass, ivar] }.uniq
+end
+
+if command == "annotate"
+  ARGV.delete("annotate")
+  name = ARGV[0]
+  gem = GEMS.find { |g| g[:name] == name }
+  abort "unknown gem #{name.inspect}" unless gem
+  r = annotate(gem, gem_dir(gem))
+  puts format("%-16s %s after %d round(s)", r[:gem][:name], r[:status], r[:rounds])
+  puts "  #{r[:error]}" if r[:error]
+  total = r[:annotations].values.sum(&:size)
+  puts "  #{total} instance variable(s) annotated" if total > 0
+  exit 0
+end
 
 if command == "run"
   selected.each do |g|

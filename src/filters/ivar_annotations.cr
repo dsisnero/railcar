@@ -1,0 +1,86 @@
+# Filter: declare instance variable types supplied from outside.
+#
+# Crystal refuses to infer an instance variable whose type it cannot prove:
+#
+#   can't infer the type of instance variable '@value' of Terminal::Table::Cell
+#   instance variable '@data' ... was inferred to be Nil
+#
+# The project's own inference passes resolve most of these from usage and from
+# runtime observations. What remains are shapes no amount of looking will settle
+# -- a variable assigned through a chain the analysis does not follow.
+#
+# This filter applies a type map produced by tools/annotate.rb, which drives a
+# loop over the compiler's errors: emit, compile, read what Crystal says it
+# cannot infer, declare that one variable, repeat. Every declaration it applies
+# is marked with the compiler's own reason, so the generated code says why the
+# annotation exists rather than looking like an arbitrary assertion.
+#
+# Input format: {"Class::Name": {"@ivar": "Type expression"}}
+
+require "json"
+require "compiler/crystal/syntax"
+require "../generator/translation_notes"
+
+module Railcar
+  class IvarAnnotations < Crystal::Transformer
+    def self.load(path : String) : Hash(String, Hash(String, String))
+      raw = JSON.parse(File.read(path))
+      result = {} of String => Hash(String, String)
+      raw.as_h.each do |class_name, vars|
+        entries = {} of String => String
+        vars.as_h.each do |name, type|
+          # JSON::Any#as_s works on JSON values; a plain String from as_h needs
+          # to_s instead.
+          entries[name.to_s] = type.to_s
+        end
+        result[class_name] = entries
+      end
+      result
+    end
+
+    def initialize(@annotations : Hash(String, Hash(String, String)))
+      @scope = [] of String
+    end
+
+    def transform(node : Crystal::ClassDef) : Crystal::ASTNode
+      @scope << node.name.names.last
+      apply(node)
+      node.body = node.body.transform(self)
+      @scope.pop
+      node
+    end
+
+    def transform(node : Crystal::ModuleDef) : Crystal::ASTNode
+      @scope << node.name.names.last
+      node.body = node.body.transform(self)
+      @scope.pop
+      node
+    end
+
+    private def apply(node : Crystal::ClassDef) : Nil
+      vars = @annotations[@scope.join("::")]?
+      return unless vars
+
+      body = node.body.as?(Crystal::Expressions)
+      return unless body
+
+      declarations = [] of Crystal::ASTNode
+      vars.each do |name, type|
+        ivar = name.starts_with?("@") ? name : "@#{name}"
+        declaration = Crystal::TypeDeclaration.new(
+          Crystal::InstanceVar.new(ivar),
+          Crystal::Parser.parse(type).as(Crystal::ASTNode))
+
+        loc = node.location
+        file = loc.try(&.filename).try(&.to_s) || ""
+        note = Notes.record("IvarAnnotated", file,
+          loc.try(&.line_number) || 0, loc.try(&.column_number) || 0)
+        Notes.tag(declaration, note)
+
+        declarations << declaration.as(Crystal::ASTNode)
+      end
+
+      body.expressions = declarations + body.expressions
+    end
+  end
+end
