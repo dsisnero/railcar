@@ -325,7 +325,7 @@ module Railcar
           next unless branch.is_a?(Prism::WhenNode)
           w = branch.as(Prism::WhenNode)
           whens << Crystal::When.new(
-            w.conditions.map { |c| translate(c) },
+            w.conditions.map { |c| translate_when_condition(c) },
             w.statements ? translate(w.statements.not_nil!) : nil)
         end
         else_body = case clause = node.else_clause
@@ -672,6 +672,20 @@ module Railcar
       end
     end
 
+    # `when *LIST` splats a collection into the clause. Crystal has no splat
+    # there, but a predicate on the case subject does the same job:
+    # `when *VALID` becomes `when .in?(VALID)`.
+    private def translate_when_condition(node : Prism::Node) : Crystal::ASTNode
+      if node.is_a?(Prism::SplatNode)
+        splat = node.as(Prism::SplatNode)
+        if expression = splat.expression
+          return Crystal::Call.new(
+            Crystal::ImplicitObj.new, "in?", [translate(expression)])
+        end
+      end
+      translate(node)
+    end
+
     # A single expression from an optional ArgumentsNode (`next 1`, `break x`).
     private def single_expression(arguments : Prism::Node?) : Crystal::ASTNode?
       case arguments
@@ -804,6 +818,33 @@ module Railcar
                else
                  [translate(value)]
                end
+
+      # Crystal forbids multiple assignment to constants. Ruby's meaning is
+      # sequential, so split it into individual assignments when the shapes
+      # line up, and leave the marker path otherwise.
+      if node.lefts.any? { |t| t.is_a?(Prism::ConstantTargetNode) } && node.rest.nil?
+        if values.size == targets.size
+          pairs = [] of Crystal::ASTNode
+          targets.each_with_index do |target, index|
+            pairs << Crystal::Assign.new(target, values[index]).as(Crystal::ASTNode)
+          end
+          return Crystal::Expressions.new(pairs)
+        end
+
+        # `A, B = expr` with one value: Ruby destructures the result. Crystal
+        # cannot multiple-assign to constants at all, so bind a temporary first.
+        if values.size == 1
+          temp = Crystal::Var.new("__railcar_multi")
+          statements = [] of Crystal::ASTNode
+          statements << Crystal::Assign.new(temp.clone, values[0]).as(Crystal::ASTNode)
+          targets.each_with_index do |target, index|
+            index_node = Crystal::NumberLiteral.new(index.to_s).as(Crystal::ASTNode)
+            element = Crystal::Call.new(temp.clone, "[]", [index_node])
+            statements << Crystal::Assign.new(target, element).as(Crystal::ASTNode)
+          end
+          return Crystal::Expressions.new(statements)
+        end
+      end
 
       assign = locate(Crystal::MultiAssign.new(targets, values), node)
 

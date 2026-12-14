@@ -447,14 +447,13 @@ module Prism
         node.value = read_node
         skip_location
         node
-      when 28 # ClassVariableOperatorWriteNode: constant, location, constant, location, node, location
+      when 28 # ClassVariableOperatorWriteNode: constant, loc, loc, node, constant
         node = ClassVariableOperatorWriteNode.new
         node.name = read_constant
-        skip_location
-        node.operator = read_constant
-        skip_location
+        skip_location  # name_loc
+        skip_location  # binary_operator_loc
         node.value = read_node
-        skip_location
+        node.operator = read_constant
         node
       when 43 # ConstantTargetNode: constant
         node = ConstantTargetNode.new

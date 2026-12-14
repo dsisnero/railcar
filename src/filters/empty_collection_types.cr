@@ -70,6 +70,15 @@ module Railcar
       when Crystal::MultiAssign                                then node.values.each { |v| fill_remaining(v) }
       when Crystal::If, Crystal::Unless                        then fill_remaining(node.then); fill_remaining(node.else)
       when Crystal::While, Crystal::Until                      then fill_remaining(node.body)
+      when Crystal::Case
+        fill_remaining(node.cond)
+        node.whens.each { |w| fill_remaining(w.body) }
+        fill_remaining(node.else)
+      when Crystal::ExceptionHandler
+        fill_remaining(node.body)
+        node.rescues.try &.each { |r| fill_remaining(r.body) }
+        fill_remaining(node.else)
+        fill_remaining(node.ensure)
       when Crystal::Block                                      then fill_remaining(node.body)
       when Crystal::StringInterpolation                        then node.expressions.each { |e| fill_remaining(e) }
       when Crystal::Return                                     then fill_remaining(node.exp)
@@ -125,8 +134,10 @@ module Railcar
         collect(node.value)
         note_local_type(node.target, node.value)
       when Crystal::OpAssign
-        record_append(node.target, node.value)
+        # `attrs ||= {}` both writes an empty literal and provides evidence.
+        record_pending(node.target, node.value)
         collect(node.value)
+        record_append(node.target, node.value)
       when Crystal::Call
         record_call(node)
         collect(node.obj)
@@ -144,6 +155,15 @@ module Railcar
         collect(node.cond); collect(node.then); collect(node.else)
       when Crystal::While, Crystal::Until
         collect(node.cond); collect(node.body)
+      when Crystal::Case
+        collect(node.cond)
+        node.whens.each { |w| collect(w.body) }
+        collect(node.else)
+      when Crystal::ExceptionHandler
+        collect(node.body)
+        node.rescues.try &.each { |r| collect(r.body) }
+        collect(node.else)
+        collect(node.ensure)
       when Crystal::ArrayLiteral
         node.elements.each { |e| collect(e) }
       when Crystal::HashLiteral

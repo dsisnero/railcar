@@ -86,6 +86,7 @@ module Railcar
       "YieldNode"                 => "yield is not lowered yet; emitted as a call to the block parameter",
       # Not a Prism construct: emitted by a lowering pass rather than the
       # translator, so it carries the synthetic code T000.
+      "MethodMissingMacro"        => "method_missing was translated into Crystal's macro method_missing(call) plus a helper method. Two gaps: the name arrives as a String rather than a Symbol, and a block passed to the missing method cannot be forwarded, so block-dependent bodies differ from Ruby",
       "IvarAnnotated"             => "the instance variable is declared with a type supplied by tools/annotate.rb, because Crystal could not infer one from the code. The type comes from the compiler's own error message loop; review it, since an annotation asserts what inference could not prove",
       "AttributeRead"             => "a bare reader call inside its own class was rewritten to the instance variable, because Crystal cannot infer the variable's type when the assignment reads it back through its own getter. not_nil! matches Ruby's nil-before-assignment semantics; review if the reader could legitimately be overridden",
       "AttributeType"             => "translated to Crystal's property/getter/setter, which declare the instance variable without a type. Crystal must infer that type from an assignment; if the class only assigns it through the setter, add an annotation (e.g. `@name : String?`). Legal but worth reviewing",

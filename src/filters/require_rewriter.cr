@@ -17,7 +17,10 @@ module Railcar
     # files: "terminal-table/cell" => "terminal-table/cell" (relative to output root)
     # current: path of the file being emitted, relative to the output root
     def initialize(@files : Hash(String, String), @current : String)
-      @from = File.dirname(@current)
+      # File.dirname("builder") is ".", which would count as one directory to
+      # walk up out of. The root is the absence of a directory, not ".".
+      dir = File.dirname(@current)
+      @from = dir == "." ? "" : dir
     end
 
     def transform(node : Crystal::Require) : Crystal::ASTNode
