@@ -141,7 +141,7 @@ def topsort(nodes, deps)
   order
 end
 
-def project(gem, dir, annotations: nil)
+def project(gem, dir, annotations: nil, shims: nil, drop_requires: [])
   lib = File.join(dir, "lib")
   files = Dir.glob(File.join(lib, "**", "*.rb")).sort
   return { gem: gem, files: 0, status: "no lib files" } if files.empty?
@@ -186,6 +186,9 @@ def project(gem, dir, annotations: nil)
     emit_args += ["--annotations", annotations_path] if annotations_path
     stdout, stderr, status = Open3.capture3(*emit_args)
     next unless status.success?
+    drop_requires.each do |gone|
+      stdout = stdout.lines.reject { |l| l.strip == "require \"#{gone}\"" }.join
+    end
     notes += stderr.scan(/^  T\d{3}/).size
     parts << stdout.lines.reject { |l| l.strip.start_with?("require") }.join
   end
@@ -201,6 +204,8 @@ def project(gem, dir, annotations: nil)
   # A driver forces instantiation. Crystal infers instance variable types
   # lazily, so a library can compile cleanly while every class it defines fails
   # the moment something actually constructs one.
+  parts.unshift(File.read(shims)) if shims && File.exist?(shims)
+
   if DRIVER && File.exist?(DRIVER)
     parts << "\n" + File.read(DRIVER)
   end
@@ -306,6 +311,104 @@ end
 def parse_mismatch_errors(log)
   return [] if log.nil?
   log.scan(/instance variable '(@?\w+)' of ([A-Z]\w*(?:::[A-Z]\w*)*) must be (.+?), not (.+)$/)
+end
+
+# --- missing API surface -------------------------------------------------
+#
+# A gem's dependency is not needed in full: only the surface the port actually
+# calls. The compiler names each missing piece precisely, so the same loop that
+# annotates instance variables can enumerate (and optionally stub) the API a
+# missing gem must offer.
+#
+# Stubs raise at runtime and are marked, so they never masquerade as working
+# code -- they exist to turn "the build stops here" into "here is the surface
+# you need, and the rest of the program runs".
+
+# "unicode/display_width" => "Unicode::DisplayWidth"
+def constant_for_require(path)
+  path.split("/").map { |part| part.split("_").map(&:capitalize).join }.join("::")
+end
+
+def parse_missing_api(log)
+  return [] if log.nil?
+  missing = []
+  log.scan(/can't find file '([^']+)'/) { |m| missing << [:require_file, m[0], nil] }
+  log.scan(/undefined constant ([A-Z]\w*(?:::[A-Z]\w*)*)/) { |m| missing << [:constant, m[0], nil] }
+  log.scan(/undefined method '([^']+)' for ([A-Z]\w*(?:::[A-Z]\w*)*)/) { |m| missing << [:method, m[1], m[0]] }
+  missing.uniq
+end
+
+def stub_source(missing)
+  lines = []
+  missing.each do |(kind, name, method)|
+    if kind == :require_file
+      path = name
+      parts = constant_for_require(path).split("::")
+      index = 0
+      parts.each_with_index do |part, depth|
+        lines << "#{"  " * depth}module #{part}"
+        index = depth
+      end
+      lines << "#{"  " * (index + 1)}# shim for require \"#{path}\""
+      index.downto(0) { |i| lines << "#{"  " * i}end" }
+    elsif kind == :constant
+      # A plain class works as a namespace and as a receiver for class methods.
+      parts = name.split("::")
+      parts[0...-1].each_with_index do |part, index|
+        lines << "#{"  " * index}module #{part}"
+      end
+      lines << "#{"  " * (parts.size - 1)}class #{parts.last}"
+      lines << "#{"  " * (parts.size - 1)}end"
+      (parts.size - 2).downto(0) { |i| lines << "#{"  " * i}end" }
+    else
+      next unless method
+      owner = name
+      receiver = owner.split("::").last
+      lines << "class #{owner}"
+      lines << "  def self.#{method}(*args, **opts) : Railcar::Any"
+      lines << "    raise NotImplementedError.new(\"railcar shim: #{owner}.#{method}\")"
+      lines << "  end"
+      lines << "end"
+    end
+  end
+  lines.join("\n") + "\n"
+end
+
+if command == "api"
+  ARGV.delete("api")
+  name = ARGV[0]
+  gem = GEMS.find { |g| g[:name] == name }
+  abort "unknown gem #{name.inspect}" unless gem
+
+  shims_path = File.join(ROOT, "build", "corpus", "#{gem[:name]}.shims.cr")
+  surface = []
+  dropped = []
+  status = "gave up"
+
+  15.times do |round|
+    File.write(shims_path, stub_source(surface))
+    dropped += surface.select { |e| e[0] == :require_file }.map { |e| e[1] }
+    r = project(gem, gem_dir(gem), annotations: ANNOTATIONS, shims: shims_path, drop_requires: dropped)
+    if r[:error].nil?
+      status = "COMPILES"
+      break
+    end
+
+    missing = parse_missing_api(r[:log])
+    new_ones = missing.reject { |entry| surface.include?(entry) }
+    if new_ones.empty?
+      status = "stuck"
+      break
+    end
+    surface.concat(new_ones)
+  end
+
+  puts format("%-16s %s", gem[:name], status)
+  puts "Missing API surface (#{surface.size}):"
+  surface.each do |(kind, name, method)|
+    puts kind == :constant ? "  module/class #{name}" : "  #{name}.#{method}"
+  end
+  exit 0
 end
 
 if command == "annotate"
