@@ -329,6 +329,13 @@ module Prism
         skip_location
         node.value = read_node
         node
+      when 22 # CallTargetNode: node, location, constant, location
+        node = CallTargetNode.new
+        node.receiver = read_node
+        skip_location   # call_operator_loc
+        node.name = read_constant
+        skip_location   # message_loc
+        node
       when 25 # CaseNode: node?, node[], node?, location, location
         node = CaseNode.new
         node.predicate = read_optional_node

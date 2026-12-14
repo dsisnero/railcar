@@ -448,6 +448,15 @@ module Railcar
 
       # $1..$9 read the last regex match's captures. Crystal keeps the match in
       # $~, so `$1` is `$~[1]`.
+      # `self.attr` as an assignment target: a method call with no arguments,
+      # which Crystal prints as `self.attr` and accepts on the left of `=`.
+      when Prism::CallTargetNode
+        # Prism names the writer (`a=`); Crystal's assignment syntax uses the
+        # reader spelling, and its printer appends `=` for a name that ends in
+        # one -- so the suffix is stripped here.
+        name = node.name.ends_with?("=") ? node.name[0...-1] : node.name
+        locate(Crystal::Call.new(translate(node.receiver), name), node)
+
       when Prism::NumberedReferenceReadNode
         capture = Crystal::Call.new(
           Crystal::Global.new("$~"), "[]",
@@ -565,7 +574,8 @@ module Railcar
     DYNAMIC_DISPATCH = %w[send __send__ public_send]
     RUNTIME_METAPROGRAMMING = %w[define_method define_singleton_method method_method
                                  instance_variable_get instance_variable_set
-                                 instance_variables define_method]
+                                 instance_variables define_method
+                                 instance_eval class_eval module_eval eval]
 
     private def metaprogramming_kind(name : String) : String?
       return "DynamicDispatch" if DYNAMIC_DISPATCH.includes?(name)

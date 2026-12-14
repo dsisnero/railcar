@@ -543,6 +543,16 @@ module Prism
     end
   end
 
+  # `self.name = ...` -- the target of an attribute write, as a bare name.
+  class CallTargetNode < Node
+    property receiver : Node = GenericNode.new(0)
+    property name : String = ""
+
+    def children : Array(Node)
+      [receiver]
+    end
+  end
+
   class NumberedReferenceReadNode < Node
     property number : UInt32 = 0
   end
