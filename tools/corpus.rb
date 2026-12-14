@@ -32,6 +32,7 @@
 require "fileutils"
 require "json"
 require "open3"
+require "prism"
 
 ROOT   = File.expand_path("..", __dir__)
 CORPUS = File.join(ROOT, "corpus")
@@ -172,6 +173,66 @@ def topsort(nodes, deps)
   order
 end
 
+def constant_path_name(node)
+  case node
+  when Prism::ConstantReadNode
+    node.name.to_s
+  when Prism::ConstantPathNode
+    parent = node.parent
+    parent ? "#{constant_path_name(parent)}::#{node.name}" : "::#{node.name}"
+  end
+end
+
+def scan_constants(node, scope, file, definitions, references)
+  return unless node
+
+  case node
+  when Prism::ModuleNode, Prism::ClassNode
+    path = constant_path_name(node.constant_path)
+    return unless path
+    full = if path.start_with?("::")
+             path[2..]
+           else
+             (scope.empty? ? path : "#{scope.join("::")}::#{path}")
+           end
+    definitions << full
+    if node.is_a?(Prism::ClassNode) && (superclass = node.superclass)
+      if name = constant_path_name(superclass)
+        references << [name, scope.dup]
+      end
+    end
+    if body = node.body
+      scan_constants(body, full.split("::"), file, definitions, references)
+    end
+    return
+  when Prism::CallNode
+    if (node.name == :include || node.name == :extend) && node.receiver.nil?
+      (node.arguments&.arguments || []).each do |arg|
+        if name = constant_path_name(arg)
+          references << [name, scope.dup]
+        end
+      end
+    end
+  end
+
+  node.compact_child_nodes.each do |child|
+    scan_constants(child, scope, file, definitions, references)
+  end
+end
+
+def resolve_constant(name, scope, definitions)
+  if name.start_with?("::")
+    return definitions[name[2..]]&.first
+  end
+  scope.length.downto(0) do |depth|
+    candidate = (scope[0, depth] + [name]).join("::")
+    if owner = definitions[candidate]&.first
+      return owner
+    end
+  end
+  nil
+end
+
 def project(gem, dir, annotations: nil, shims: nil, drop_requires: [], driver: nil)
   lib = File.join(dir, "lib")
   files = Dir.glob(File.join(lib, "**", "*.rb")).sort
@@ -182,23 +243,34 @@ def project(gem, dir, annotations: nil, shims: nil, drop_requires: [], driver: n
   by_key = rel.to_h { |r| [r.sub(/\.rb$/, "").downcase.delete("_"), r] }
 
   # Which file defines each constant. Crystal requires a module to be defined
-  # *before* it is included (Ruby does not care about declaration order), so
-  # include/extend edges have to participate in the ordering, not just requires.
-  definers = {}
+  # *before* it is included or extended, and a superclass before its subclass
+  # (Ruby does not care about declaration order), so include/extend/superclass
+  # edges have to participate in the ordering, not just requires.
+  #
+  # Names are resolved lexically, as Ruby and Crystal both do: inside
+  # Kramdown::Parser, `Kramdown` means Kramdown::Parser::Kramdown first, and
+  # only if that does not exist does it fall back to top-level Kramdown. A
+  # leading `::` skips the relative search. A regex could see the names but not
+  # the nesting, and kramdown has both a Kramdown module and a
+  # Kramdown::Parser::Kramdown class.
+  definitions = Hash.new { |h, k| h[k] = [] }
+  references = Hash.new { |h, k| h[k] = [] }
   rel.each do |r|
-    File.read(File.join(lib, r)).scan(/^\s*(?:module|class)\s+([A-Z]\w*)/).flatten.each do |name|
-      definers[name] = r
-    end
+    text = File.read(File.join(lib, r))
+    file_defs = []
+    file_refs = []
+    scan_constants(Prism.parse(text).value, [], r, file_defs, file_refs)
+    file_defs.each { |name| definitions[name] << r }
+    references[r] = file_refs
   end
 
   deps = {}
   rel.each do |r|
     text = File.read(File.join(lib, r))
     requires = text.scan(/^\s*require\s+["']([^"']+)["']/).flatten
-    includes = text.scan(/^\s*(?:include|extend)\s+([A-Z]\w*)/).flatten
     edges = requires.filter_map { |t| by_key[t.downcase.delete("_")] }
-    includes.each do |name|
-      owner = definers[name]
+    references[r].each do |name, scope|
+      owner = resolve_constant(name, scope, definitions)
       edges << owner if owner && owner != r
     end
     deps[r] = edges.uniq
