@@ -98,6 +98,21 @@ describe Railcar::PrismTranslator do
     end
   end
 
+  describe "runtime symbols" do
+    it "folds to_sym on a string literal to a symbol" do
+      translate(%("rouge".to_sym)).should eq ":rouge"
+    end
+
+    it "folds intern on a string literal to a symbol" do
+      translate(%("rouge".intern)).should eq ":rouge"
+    end
+
+    # Crystal has no runtime String#to_sym; the String is kept and marked.
+    it "keeps the string value for a runtime to_sym" do
+      translate("klass_name.downcase.intern").should eq "klass_name.downcase"
+    end
+  end
+
   describe "rescue modifier" do
     it "translates a trailing rescue into a begin/rescue expression" do
       result = translate("value = parse(text) rescue nil")

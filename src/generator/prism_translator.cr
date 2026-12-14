@@ -696,9 +696,21 @@ module Railcar
 
       # `"name".to_sym` on a literal is a symbol known at compile time -- the
       # only way Crystal can produce one, since it has no runtime to_sym.
-      if node.name == "to_sym" && node.arg_nodes.empty? &&
+      # Ruby spells the same conversion `.intern`.
+      if node.name.in?("to_sym", "intern") && node.arg_nodes.empty? &&
          (receiver = node.receiver) && receiver.is_a?(Prism::StringNode)
         return locate(Crystal::SymbolLiteral.new(receiver.as(Prism::StringNode).value), node)
+      end
+
+      # A runtime Symbol conversion cannot exist in Crystal (symbols are
+      # compile-time constants), so the String value is kept and marked, the
+      # same way an interpolated symbol is.
+      if node.name.in?("to_sym", "intern") && node.arg_nodes.empty? &&
+         (receiver = node.receiver)
+        converted = translate(receiver)
+        note = record_note("DynamicSymbol", node)
+        Notes.tag(converted, note)
+        return converted
       end
 
       if UNARY_LITERAL.includes?(node.name) && node.arg_nodes.empty?
