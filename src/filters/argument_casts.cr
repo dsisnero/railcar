@@ -51,7 +51,13 @@ module Railcar
       node.args = node.args.map(&.transform(self).as(Crystal::ASTNode))
       node.block = node.block.try(&.transform(self).as(Crystal::Block))
 
-      signature = @signatures[node.name]?
+      # `X.new(...)` is `initialize`'s signature; the constructor itself has no
+      # parameters of its own to read.
+      # `X.new(...)` and `super(...)` both dispatch to an initialize; neither
+      # name has a definition of its own to read.
+      implicit_initialize = node.name.in?("new", "super")
+      signature = @signatures[node.name]? ||
+                  (implicit_initialize ? @signatures["initialize"]? : nil)
       return node unless signature
       return node if @ambiguous.includes?(node.name)
 
@@ -71,6 +77,24 @@ module Railcar
       end
 
       node
+    end
+
+    # The type Crystal infers for a parameter from its default value.
+    private def default_type(node : Crystal::ASTNode?) : String?
+      case node
+      when Crystal::StringLiteral, Crystal::StringInterpolation then "String"
+      when Crystal::SymbolLiteral                              then "Symbol"
+      when Crystal::BoolLiteral                                then "Bool"
+      when Crystal::CharLiteral                                then "Char"
+      when Crystal::NumberLiteral
+        raw = node.as(Crystal::NumberLiteral).value
+        (raw.includes?('.') || raw.includes?('e') || raw.includes?('E')) ? "Float64" : "Int32"
+      when Crystal::NilLiteral
+        nil
+      when Crystal::ArrayLiteral
+        elements = node.as(Crystal::ArrayLiteral).elements.compact_map { |e| default_type(e) }.uniq
+        elements.size == 1 ? "Array(#{elements.first})" : nil
+      end
     end
 
     # The method a forwarding definition delegates to.
@@ -104,7 +128,13 @@ module Railcar
           return
         end
 
-        signature = node.args.map { |arg| arg.restriction.try(&.to_s) }
+        # A parameter with no explicit restriction still has a type when it has
+        # a default value: Crystal infers it from that literal. Reading only
+        # restrictions missed `def initialize(indent = 0)`, so callers passing a
+        # union were never narrowed to Int32.
+        signature = node.args.map do |arg|
+          arg.restriction.try(&.to_s) || default_type(arg.default_value)
+        end
         if @signatures.has_key?(node.name)
           # Two definitions with the same name: overload resolution is the
           # compiler's job, so casts would be a guess. Leave it alone.
