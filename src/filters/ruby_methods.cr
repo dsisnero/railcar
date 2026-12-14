@@ -52,6 +52,14 @@ module Railcar
       "String"  => "to_s",
     }
 
+    # Ruby's `each` returns an Enumerator when called without a block, so
+    # `h.each.inject(...)` is idiomatic there. Crystal's `each` returns an
+    # iterator that does not respond to the Enumerable methods, but the
+    # receiver itself does -- so the `each` hop is dropped.
+    ENUMERATOR_METHODS = %w[inject reduce map select reject each_with_object
+                            sort_by group_by partition min_by max_by sum count
+                            any? all? none? find detect flat_map each_slice]
+
     def transform(node : Crystal::Call) : Crystal::ASTNode
       if node.obj.nil? && (conversion = CONVERSIONS[node.name]?) &&
          node.args.size == 1 && node.block.nil?
@@ -74,6 +82,15 @@ module Railcar
 
       node.obj = node.obj.try(&.transform(self))
       node.args = node.args.map(&.transform(self).as(Crystal::ASTNode))
+
+      # `recv.each.inject(...)` -> `recv.inject(...)`
+      if ENUMERATOR_METHODS.includes?(node.name) &&
+         (obj = node.obj) && obj.is_a?(Crystal::Call)
+        inner = obj.as(Crystal::Call)
+        if inner.name == "each" && inner.args.empty? && inner.block.nil? && (receiver = inner.obj)
+          node.obj = receiver
+        end
+      end
       node.named_args = node.named_args.try(&.map { |na|
         Crystal::NamedArgument.new(na.name, na.value.transform(self)).as(Crystal::NamedArgument)
       })
