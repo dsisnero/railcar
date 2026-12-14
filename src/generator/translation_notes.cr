@@ -118,6 +118,9 @@ module Railcar
       "TypeFallback"                      => "no type evidence at the call sites; fell back to Railcar::Any, which erases type information wherever this container is used",
       "EmptyCollectionLiteral"            => "empty collection literal with no inferable element type; Crystal needs [] of T, so this will not compile until a value is appended or the type is annotated",
       "StringAppend"                      => "Ruby's String#<< appends in place, so every alias of the string sees the change; Crystal strings are immutable, so the append was emitted as `x = x + ...`. Any other reference taken before this line keeps the old value",
+      "Autoload"                          => "Ruby's autoload defers loading a file until the constant is referenced; Crystal links code at compile time, so the registration was dropped. The constant must be required or defined statically",
+      "RequireGuard"                      => "a Ruby begin/rescue around require was unwrapped and its rescue branch dropped: Crystal resolves require at compile time, so a missing library is a compile error rather than a catchable LoadError, and types cannot be declared inside begin/rescue. The guarded body runs unconditionally",
+      "DynamicRequire"                    => "a dynamic require call has no Crystal equivalent; it was treated as satisfied (true), because Crystal links code at compile time. Any file it would have loaded must be required statically",
     }
 
     DEFAULT_REASON = "no handler implemented for this node type; emitted its children as a sequence"

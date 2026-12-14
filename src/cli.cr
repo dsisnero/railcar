@@ -10,6 +10,7 @@ require "./filters/ivar_annotations"
 require "./filters/require_rewriter"
 require "./filters/method_missing"
 require "./filters/constant_hoist"
+require "./filters/require_guard"
 require "./filters/reserved_methods"
 require "./filters/conditional_arguments"
 require "./filters/conditional_types"
@@ -112,6 +113,10 @@ def transpile(source : String, path : String, observations_path : String?,
   ast = ast.transform(Railcar::TopLevelIncludes.new)
   ast = ast.transform(Railcar::RecursiveLambdas.new)
   ast = ast.transform(Railcar::MethodMissing.new)
+  # Before ConstantHoist: a require guard wrapping a constant assignment must
+  # be unwrapped first, or the assignments get hoisted out of both branches and
+  # collide.
+  ast = ast.transform(Railcar::RequireGuard.new)
   ast = ast.transform(Railcar::ConstantHoist.new)
   ast = ast.transform(Railcar::ReservedMethods.new)
   ast = ast.transform(Railcar::ConditionalTypes.new)
