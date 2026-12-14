@@ -98,6 +98,21 @@ describe Railcar::PrismTranslator do
     end
   end
 
+  describe "splat and post parameters" do
+    it "turns the rest parameter into an Array in the body" do
+      result = translate("def f(*args)\n  args.inspect\nend")
+      result.should contain "def f(*args)"
+      result.should contain "args = args.to_a"
+    end
+
+    it "peels trailing positional parameters off the rest tuple" do
+      result = translate("def f(a, *rest, z)\n  z\nend")
+      result.should contain "def f(a, *rest)"
+      result.should contain "z = rest.pop"
+      result.should_not contain ", z)"
+    end
+  end
+
   describe "global variables" do
     it "maps $stdout to Crystal's STDOUT constant" do
       translate("$stdout.puts 1").should eq "STDOUT.puts(1)"

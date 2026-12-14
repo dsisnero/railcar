@@ -141,6 +141,15 @@ module Railcar
         if block_name = params[:block_parameter]
           body = BodyBlock.new(block_name).transform(body)
         end
+        prelude = params[:prelude]
+        unless prelude.empty?
+          body = if existing = body.as?(Crystal::Expressions)
+                   Crystal::Expressions.new(prelude + existing.expressions)
+                 else
+                   Crystal::Expressions.new(prelude + [body.as(Crystal::ASTNode)])
+                 end
+          body = locate(body, node)
+        end
         crystal_def = Crystal::Def.new(node.name, params[:args],
           body: body,
           receiver: receiver,
@@ -1325,7 +1334,9 @@ module Railcar
     # variable in the method body into a parameter.
     private def build_def_args(parameters : Prism::Node?)
       args = [] of Crystal::Arg
+      prelude = [] of Crystal::ASTNode
       splat_index : Int32? = nil
+      rest_name : String? = nil
       double_splat : Crystal::Arg? = nil
       block_arg : Crystal::Arg? = nil
       block_parameter : String? = nil
@@ -1347,10 +1358,45 @@ module Railcar
           # therefore needs a name to keep the arity, and one that cannot
           # collide with a body local that means something.
           name = parameter_name(rest)
-          args << Crystal::Arg.new(name.empty? ? "_rest" : name)
+          rest_name = name.empty? ? "_rest" : name
+          args << Crystal::Arg.new(rest_name)
         end
 
-        parameters.posts.each { |p| args << Crystal::Arg.new(parameter_name(p)) }
+        # Crystal's splat parameter is a Tuple and parameters written after
+        # `*rest` are keyword parameters there, while Ruby's are trailing
+        # positional ones. Keep one rest parameter, turn it into an Array (as
+        # Ruby presents it), and peel the post parameters off its end.
+        posts = parameters.posts
+        if rest_name && (name = rest_name)
+          prelude << Crystal::Assign.new(
+            Crystal::Var.new(name),
+            Crystal::Call.new(Crystal::Var.new(name), "to_a"))
+        end
+        unless posts.empty?
+          if name = rest_name
+            rest_ref = Crystal::Var.new(name)
+            condition = Crystal::Call.new(
+              Crystal::Call.new(rest_ref.clone, "size"), "<", [
+              Crystal::NumberLiteral.new(posts.size.to_s).as(Crystal::ASTNode),
+            ])
+            raise_call = Crystal::Call.new(nil, "raise", [
+              Crystal::Call.new(Crystal::Path.new("ArgumentError"), "new", [
+                Crystal::StringLiteral.new("wrong number of arguments").as(Crystal::ASTNode),
+              ]).as(Crystal::ASTNode),
+            ])
+            prelude << Crystal::If.new(
+              condition,
+              raise_call,
+              nil)
+            posts.reverse_each do |post|
+              post_name = parameter_name(post)
+              next if post_name.empty?
+              prelude << Crystal::Assign.new(
+                Crystal::Var.new(post_name),
+                Crystal::Call.new(Crystal::Var.new(name), "pop"))
+            end
+          end
+        end
 
         # Crystal requires named parameters to follow a bare `*`. It is only
         # needed for named params: `def f(*, **opts)` is invalid, and `**opts`
@@ -1388,8 +1434,9 @@ module Railcar
         end
       end
 
-      {args: args, splat_index: splat_index, double_splat: double_splat,
-       block_arg: block_arg, block_parameter: block_parameter}
+      {args: args, prelude: prelude, splat_index: splat_index,
+       double_splat: double_splat, block_arg: block_arg,
+       block_parameter: block_parameter}
     end
 
     private def parameter_name(node : Prism::Node) : String
