@@ -30,6 +30,7 @@ module Railcar
   class NilStripping < Crystal::Transformer
     def transform(node : Crystal::ClassDef) : Crystal::ASTNode
       assigned = Set(String).new
+      in_initialize = Set(String).new
       initializer = nil
 
       if body = node.body.as?(Crystal::Expressions)
@@ -38,6 +39,7 @@ module Railcar
           definition = statement.as(Crystal::Def)
           initializer = definition if definition.name == "initialize"
           Gather.new(assigned).walk(definition.body)
+          Gather.new(in_initialize).walk(definition.body) if definition.name == "initialize"
         end
       end
 
@@ -49,8 +51,13 @@ module Railcar
       circular = initializer ? circular_assignments(initializer.body) : Set(String).new
       nullable = assigned - (unconditional - circular)
 
-      if (init = initializer) && !nullable.empty?
-        defaults = nullable.to_a.map do |name|
+      # Only variables assigned in initialize *and* not unconditionally: one
+      # assigned purely from another method is already inferred from that
+      # assignment, and giving it nil would make it Nil-only.
+      needs_default = nullable & in_initialize - unconditional
+
+      if (init = initializer) && !needs_default.empty?
+        defaults = needs_default.to_a.map do |name|
           Crystal::Assign.new(
             Crystal::InstanceVar.new(name),
             Crystal::NilLiteral.new).as(Crystal::ASTNode)
@@ -59,7 +66,30 @@ module Railcar
       end
 
       node.body = Rewriter.new(nullable).transform(node.body)
+
+      # The body is rewritten by a different transformer, which never re-enters
+      # this one, so nested classes have to be dispatched explicitly. Without
+      # this only the outermost class is ever analysed -- which is why a class
+      # nested inside another looked like it had no instance variables at all.
+      node.body = transform_nested(node.body)
       node
+    end
+
+    # Apply this pass to classes and modules declared inside a body.
+    private def transform_nested(node : Crystal::ASTNode) : Crystal::ASTNode
+      case node
+      when Crystal::ClassDef
+        transform(node.as(Crystal::ClassDef))
+      when Crystal::ModuleDef
+        node.as(Crystal::ModuleDef).body = transform_nested(node.as(Crystal::ModuleDef).body)
+        node
+      when Crystal::Expressions
+        expressions = node.as(Crystal::Expressions)
+        expressions.expressions = expressions.expressions.map { |e| transform_nested(e) }
+        expressions
+      else
+        node
+      end
     end
 
     # Ivars assigned by a direct statement of the method body, not nested in a
