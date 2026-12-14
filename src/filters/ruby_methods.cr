@@ -50,6 +50,10 @@ module Railcar
       # Ruby returns the first n / skips the first n; Crystal uses different
       # names for the same operations.
       "filter_map"  => "compact_map",
+      # Object identity in Crystal is same?.
+      # For value types (Symbol, Integer) identity is equality; Crystal has no
+      # Object#same? for them. `==` is correct there and close enough elsewhere.
+      "equal?"      => "==",
       "take"        => "first",
       "drop"        => "skip",
       # Compile-time introspection; Crystal has it under a different spelling.
@@ -90,6 +94,19 @@ module Railcar
                             any? all? none? find detect flat_map each_slice]
 
     def transform(node : Crystal::Call) : Crystal::ASTNode
+      # Ruby's count with no argument is a size; Crystal's count requires one.
+      if node.name == "count" && node.args.empty? && node.block.nil? && node.obj
+        node.name = "size"
+      end
+
+      # Ruby's String#slice(i, n) is Crystal's str[i, n].
+      if node.name == "slice" && node.args.size == 2 && node.obj
+        node.name = "[]"
+        node.obj = node.obj.try(&.transform(self))
+        node.args = node.args.map(&.transform(self).as(Crystal::ASTNode))
+        return node
+      end
+
       if formatted = format_call(node)
         return formatted
       end

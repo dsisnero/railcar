@@ -715,6 +715,33 @@ module Railcar
         return locate(Crystal::Not.new(translate(receiver)), node)
       end
 
+      # Receivers whose type is visible here can be rewritten directly rather
+      # than needing a shim: Range#last/#first are #end/#begin, and nil.to_a is
+      # an empty array. Parentheses hide the range, so they are looked through.
+      if node.name.in?("last", "first") && (receiver = node.receiver)
+        range = case receiver
+                when Prism::RangeNode then receiver
+                when Prism::ParenthesesNode
+                  # The parenthesised body is a StatementsNode holding the range.
+                  body = receiver.as(Prism::ParenthesesNode).body
+                  if body.is_a?(Prism::StatementsNode)
+                    statements = body.as(Prism::StatementsNode).body
+                    statements.size == 1 && statements[0].is_a?(Prism::RangeNode) ?
+                      statements[0] : nil
+                  end
+                end
+        if range
+          method = node.name == "last" ? "end" : "begin"
+          return locate(Crystal::Call.new(translate(receiver), method), node)
+        end
+      end
+
+      if node.name == "to_a" && node.arg_nodes.empty? &&
+         node.receiver.is_a?(Prism::NilNode)
+        return locate(Crystal::ArrayLiteral.new([] of Crystal::ASTNode,
+          of: Crystal::Path.new("Nil")), node)
+      end
+
       # `"name".to_sym` on a literal is a symbol known at compile time -- the
       # only way Crystal can produce one, since it has no runtime to_sym.
       if node.name == "to_sym" && node.arg_nodes.empty? &&

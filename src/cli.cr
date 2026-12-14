@@ -140,7 +140,7 @@ def transpile(source : String, path : String, observations_path : String?,
 
   emitted = Railcar::Comments.emit(ast)
   emitted = Railcar::Prelude.inject(emitted, observed_classes)
-  emitted = Railcar::Shims.inject(emitted)
+  emitted = Railcar::Shims.inject(emitted, ast)
   formatted = Crystal.format(emitted) rescue emitted
 
   # Crystal's formatter rewrites `def f; yield; end` into `def f(&)`, and an

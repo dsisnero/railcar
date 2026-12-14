@@ -77,42 +77,68 @@ module Railcar
       end
       CRYSTAL
 
-    # Ruby's Range#last is Crystal's #end.
-    RANGE_LAST = <<-CRYSTAL
-      struct Range(B, E)
-        def last
-          self.end
-        end
-      end
-      CRYSTAL
-
-    # Ruby's nil.to_a is an empty array.
-    NIL_TO_A = <<-CRYSTAL
-      struct Nil
-        def to_a
-          [] of Nil
-        end
-      end
-      CRYSTAL
-
     # Which shim each trigger implies. A trigger is a substring of the emitted
     # source; the shim is prepended when it appears.
-    TRIGGERS = {
-      ".pack(" => ARRAY_PACK,
-      ".then"  => OBJECT_THEN,
-      ".fetch(" => HASH_FETCH,
-      ".frozen?" => FROZEN,
-      "Range"   => RANGE_LAST,
-      ".to_a"   => NIL_TO_A,
+    # Which method name implies which shim.
+    #
+    # Detection walks the AST rather than searching the emitted text. A text
+    # trigger was too fragile in both directions: `(1..5).last` contains no
+    # "Range", so Range#last never fired, and any incidental mention of a word
+    # pulled in a shim that was not needed.
+    BY_METHOD = {
+      "pack"    => ARRAY_PACK,
+      "then"    => OBJECT_THEN,
+      "fetch"   => HASH_FETCH,
+      "frozen?" => FROZEN,
     }
 
-    def self.inject(source : String) : String
+    def self.inject(source : String, ast : Crystal::ASTNode) : String
       needed = [] of String
-      TRIGGERS.each do |trigger, shim|
-        needed << shim if source.includes?(trigger) && !needed.includes?(shim)
+      Names.new(BY_METHOD.keys.to_set).walk(ast).each do |name|
+        shim = BY_METHOD[name]?
+        needed << shim if shim && !needed.includes?(shim)
       end
       return source if needed.empty?
       needed.join("\n\n") + "\n" + source
+    end
+
+    # Collects the method names actually called anywhere in the program.
+    class Names
+      getter found = Set(String).new
+
+      def initialize(@wanted : Set(String))
+      end
+
+      def walk(node : Crystal::ASTNode?) : Set(String)
+        return @found unless node
+
+        case node
+        when Crystal::Expressions
+          node.as(Crystal::Expressions).expressions.each { |e| walk(e) }
+        when Crystal::Call
+          call = node.as(Crystal::Call)
+          @found << call.name if @wanted.includes?(call.name)
+          walk(call.obj)
+          call.args.each { |a| walk(a) }
+          walk(call.block.try(&.body))
+        when Crystal::Def
+          walk(node.as(Crystal::Def).body)
+        when Crystal::ClassDef
+          walk(node.as(Crystal::ClassDef).body)
+        when Crystal::ModuleDef
+          walk(node.as(Crystal::ModuleDef).body)
+        when Crystal::If, Crystal::Unless
+          walk(node.then); walk(node.else)
+        when Crystal::While, Crystal::Until
+          walk(node.body)
+        when Crystal::Block
+          walk(node.as(Crystal::Block).body)
+        when Crystal::Assign
+          walk(node.as(Crystal::Assign).value)
+        end
+
+        @found
+      end
     end
   end
 end
