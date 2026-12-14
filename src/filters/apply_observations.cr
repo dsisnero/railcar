@@ -65,6 +65,13 @@ module Railcar
         type = params[arg.name]?
         next unless type
 
+        # An observed `Railcar::Any` means "we failed to see a type", which is
+        # exactly what leaving the parameter unannotated already means -- and
+        # unannotated is strictly better, because Crystal can then infer from
+        # the method body and its callers instead of being forced into a union
+        # that may not contain what actually arrives.
+        next if type == Railcar::Prelude::ANY
+
         # A Ruby parameter defaulting to nil is nilable, and Crystal rejects a
         # default that does not satisfy the restriction.
         if arg.default_value.is_a?(Crystal::NilLiteral) && !type.includes?("Nil")

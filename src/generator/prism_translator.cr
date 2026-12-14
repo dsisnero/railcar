@@ -106,6 +106,12 @@ module Railcar
       # --- Classes and methods ---
       when Prism::ClassNode
         superclass = node.superclass ? translate(node.superclass.not_nil!) : nil
+        # Ruby's BasicObject is the minimal root; Crystal's implicit root plays
+        # that role, so the superclass is simply omitted.
+        if superclass.is_a?(Crystal::Path) &&
+           superclass.as(Crystal::Path).names.last.in?("BasicObject", "Object")
+          superclass = nil
+        end
         body = node.body ? translate(node.body.not_nil!) : Crystal::Nop.new
         locate(Crystal::ClassDef.new(
           translate_path(node),
@@ -224,7 +230,14 @@ module Railcar
 
       # --- Constants ---
       when Prism::ConstantReadNode
-        locate(Crystal::Path.new(node.name), node)
+        # Ruby's abstract numeric classes have no bare Crystal equivalent; the
+        # concrete type is what every use of them means.
+        name = case node.name
+               when "Integer" then "Int32"
+               when "Float"   then "Float64"
+               else                node.name
+               end
+        locate(Crystal::Path.new(name), node)
 
       when Prism::ConstantPathNode
         locate(Crystal::Path.new(node.full_path.split("::")), node)
@@ -586,6 +599,23 @@ module Railcar
     UNARY_LITERAL = %w[+@ -@]
 
     private def translate_call(node : Prism::CallNode) : Crystal::ASTNode
+      # Capability probes. `String.method_defined?(:encode)` and friends guard
+      # compatibility branches in Ruby; Crystal cannot introspect methods, and
+      # the guarded branch is the one that matters, so the probe answers true.
+      # Marked, because that is an assumption rather than a translation.
+      if node.name.in?("method_defined?", "respond_to?") && node.arg_nodes.size == 1
+        note = record_note("CapabilityProbe", node)
+        probe = locate(Crystal::BoolLiteral.new(true), node)
+        Notes.tag(probe, note)
+        return probe
+      end
+
+      # `!x` is a real operator in Crystal, not a method on the receiver:
+      # printing it as a call gives `x.!`, which does not parse.
+      if node.name == "!" && node.arg_nodes.empty? && (receiver = node.receiver)
+        return locate(Crystal::Not.new(translate(receiver)), node)
+      end
+
       if UNARY_LITERAL.includes?(node.name) && node.arg_nodes.empty?
         if (receiver = node.receiver)
           # On a string literal these exist only to return a mutable or frozen

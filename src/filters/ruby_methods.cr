@@ -36,6 +36,8 @@ module Railcar
       "attr_reader"   => "getter",
       "attr_accessor" => "property",
       "attr_writer"   => "setter",
+      # `fail` is Ruby's alias for `raise`.
+      "fail"        => "raise",
       "length"      => "size",
       "include?"    => "includes?",
       "start_with?" => "starts_with?",
@@ -61,6 +63,13 @@ module Railcar
 
       if replacement = RENAMES[node.name]?
         node.name = replacement
+      end
+
+      # Ruby's `raise(SomeError, "message")` takes a class and a message;
+      # Crystal's raise takes one argument, so the exception is constructed.
+      if node.name == "raise" && node.obj.nil? && node.args.size == 2 &&
+         node.args[0].is_a?(Crystal::Path)
+        node.args = [Crystal::Call.new(node.args[0], "new", [node.args[1]]).as(Crystal::ASTNode)]
       end
 
       node.obj = node.obj.try(&.transform(self))
