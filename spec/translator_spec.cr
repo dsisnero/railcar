@@ -119,6 +119,17 @@ describe Railcar::PrismTranslator do
     it "translates constant path" do
       translate("Foo::Bar").should eq "Foo::Bar"
     end
+
+    # A leading :: forces top-level lookup in Ruby. Crystal's :: does the same,
+    # so dropping it would change which constant a nested name resolves to:
+    # `include ::Kramdown` inside Kramdown::Parser must not mean the parser.
+    it "preserves a top-level constant path" do
+      translate("include ::Kramdown").should contain "include ::Kramdown"
+    end
+
+    it "preserves a top-level prefix on a longer path" do
+      translate("::Foo::Bar.baz").should eq "::Foo::Bar.baz"
+    end
   end
 
   describe "class definitions" do

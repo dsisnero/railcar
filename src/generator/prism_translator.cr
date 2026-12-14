@@ -279,12 +279,7 @@ module Railcar
                end
         locate(Crystal::Path.new(name), node)
       when Prism::ConstantPathNode
-        full = node.full_path
-        # Ruby's numeric constants live on the concrete type in Crystal.
-        full = "Float64::INFINITY" if full == "Float::INFINITY"
-        full = "Float64::NAN" if full == "Float::NAN"
-        locate(Crystal::Path.new(full.split("::")), node)
-
+        locate(translate_constant_path(node), node)
         # --- Collections ---
       when Prism::ArrayNode
         locate(Crystal::ArrayLiteral.new(node.elements.map { |e| translate(e) }), node)
@@ -985,12 +980,30 @@ module Railcar
       end
     end
 
+    # Translate a constant path, preserving Ruby's leading `::` as Crystal's
+    # `::`. The two languages both resolve relative to the enclosing namespace,
+    # so `::Kramdown` and `Kramdown` inside `Kramdown::Parser` are different
+    # constants. Prism marks the root with a ConstantPathNode whose parent is
+    # nil.
+    private def translate_constant_path(node : Prism::ConstantPathNode) : Crystal::Path
+      full = node.full_path
+      # Ruby's numeric constants live on the concrete type in Crystal.
+      full = "Float64::INFINITY" if full == "Float::INFINITY"
+      full = "Float64::NAN" if full == "Float::NAN"
+      Crystal::Path.new(full.split("::"), global_constant?(node))
+    end
+
+    private def global_constant?(node : Prism::ConstantPathNode) : Bool
+      parent = node.parent
+      parent.nil? || (parent.is_a?(Prism::ConstantPathNode) && global_constant?(parent))
+    end
+
     private def constant_path_for(node : Prism::Node) : Crystal::Path
       case node
       when Prism::ConstantReadNode
         Crystal::Path.new(node.name)
       when Prism::ConstantPathNode
-        Crystal::Path.new(node.full_path.split("::"))
+        translate_constant_path(node)
       else
         Crystal::Path.new("Anonymous")
       end
@@ -1190,11 +1203,9 @@ module Railcar
     end
 
     private def translate_path(klass : Prism::ClassNode) : Crystal::Path
-      case cp = klass.constant_path
-      when Prism::ConstantReadNode
-        Crystal::Path.new(cp.name)
-      when Prism::ConstantPathNode
-        Crystal::Path.new(cp.full_path.split("::"))
+      cp = klass.constant_path
+      if cp.is_a?(Prism::ConstantReadNode) || cp.is_a?(Prism::ConstantPathNode)
+        constant_path_for(cp)
       else
         Crystal::Path.new(klass.name)
       end
