@@ -63,7 +63,9 @@ module Railcar
         end
         node.entries.each { |e| fill_remaining(e.key); fill_remaining(e.value) }
       when Crystal::Expressions                                then node.expressions.each { |e| fill_remaining(e) }
-      when Crystal::Def                                        then fill_remaining(node.body)
+      when Crystal::Def
+        node.args.each { |arg| fill_remaining(arg.default_value) }
+        fill_remaining(node.body)
       when Crystal::ClassDef, Crystal::ModuleDef               then fill_remaining(node.body)
       when Crystal::Assign                                     then fill_remaining(node.value)
       when Crystal::OpAssign                                   then fill_remaining(node.value)
@@ -116,6 +118,7 @@ module Railcar
       when Crystal::Def
         previous = @scope
         @scope = node.object_id
+        node.args.each { |arg| collect(arg.default_value) }
         seed_parameters(node)
         collect(node.body)
         @scope = previous

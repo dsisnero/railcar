@@ -61,6 +61,27 @@ GEMS = [
     repo: "https://github.com/rouge-ruby/rouge.git",       ref: "v5.1.0" },
 ]
 
+# A driver forces the gem's own code to be instantiated and exercised. Without
+# one, Crystal infers nothing for classes nobody constructs, and a broken gem
+# reports a clean build.
+DRIVERS = {
+  "builder" => <<~CR,
+    xml = Builder::XmlMarkup.new
+    xml.name("Ada")
+    puts xml.target!
+    CR
+  "terminal-table" => <<~CR,
+    table = Terminal::Table.new({:headings => ["Name", "Age"], :rows => [["Ada", 36]]})
+    puts table
+    CR
+  "mustache" => <<~CR,
+    puts Mustache.render("Hello {{name}}!", {:name => "Ada"})
+    CR
+  "kramdown" => <<~CR,
+    puts Kramdown::Document.new("# Hi\n\nthere").to_html
+    CR
+}
+
 # Clones live beside the unpacked gems so both can coexist.
 def gem_dir(gem)
   clone = File.join(CORPUS, "#{gem[:name]}-git")
@@ -141,7 +162,7 @@ def topsort(nodes, deps)
   order
 end
 
-def project(gem, dir, annotations: nil, shims: nil, drop_requires: [])
+def project(gem, dir, annotations: nil, shims: nil, drop_requires: [], driver: nil)
   lib = File.join(dir, "lib")
   files = Dir.glob(File.join(lib, "**", "*.rb")).sort
   return { gem: gem, files: 0, status: "no lib files" } if files.empty?
@@ -206,8 +227,9 @@ def project(gem, dir, annotations: nil, shims: nil, drop_requires: [])
   # the moment something actually constructs one.
   parts.unshift(File.read(shims)) if shims && File.exist?(shims)
 
-  if DRIVER && File.exist?(DRIVER)
-    parts << "\n" + File.read(DRIVER)
+  driver_path = driver || DRIVER
+  if driver_path && File.exist?(driver_path)
+    parts << "\n" + File.read(driver_path)
   end
 
   src = File.join(out, "amalgamated.cr")
@@ -255,7 +277,7 @@ selected.each { |g| fetch(g) } if %w[fetch all].include?(command)
 #
 # This does not make the program correct; it makes it compile. A Railcar::Any
 # annotation is an admission, not a fix, and the marker says so.
-def annotate(gem, dir, rounds: 15)
+def annotate(gem, dir, rounds: 15, driver: nil)
   # Outside the per-gem output directory: project() wipes that on every run,
   # which would delete the annotations between rounds.
   map_path = File.join(ROOT, "build", "corpus", "#{gem[:name]}.annotations.json")
@@ -265,7 +287,7 @@ def annotate(gem, dir, rounds: 15)
   rounds.times do |round|
     File.write(map_path, JSON.pretty_generate(annotations))
     $ANNOTATIONS_OVERRIDE = map_path
-    r = project(gem, dir, annotations: map_path)
+    r = project(gem, dir, annotations: map_path, driver: driver)
     return { gem: gem, status: "COMPILES", rounds: round, annotations: annotations } if r[:error].nil?
 
     # Two kinds of error carry a usable answer: one names a variable it cannot
@@ -300,8 +322,8 @@ end
 # "instance variable '@x' of A::B was inferred to be Nil"
 def parse_inference_errors(log)
   return [] if log.nil?
-  found = log.scan(/can't infer the type of instance variable '(@?\w+)' of ([A-Z]\w*(?:::[A-Z]\w*)*)/)
-  found += log.scan(/instance variable '(@?\w+)' of ([A-Z]\w*(?:::[A-Z]\w*)*) was inferred to be Nil/)
+  found = log.scan(/can't infer the type of instance variable '?(@?\w+)'? of ([A-Z]\w*(?:::[A-Z]\w*)*)/)
+  found += log.scan(/instance variable '?(@?\w+)'? of ([A-Z]\w*(?:::[A-Z]\w*)*) was inferred to be Nil/)
   found.map { |ivar, klass| [klass, ivar] }.uniq
 end
 
@@ -310,7 +332,7 @@ end
 # what the variable needs.
 def parse_mismatch_errors(log)
   return [] if log.nil?
-  log.scan(/instance variable '(@?\w+)' of ([A-Z]\w*(?:::[A-Z]\w*)*) must be (.+?), not (.+)$/)
+  log.scan(/instance variable '?(@?\w+)'? of ([A-Z]\w*(?:::[A-Z]\w*)*) must be (.+?), not (.+)$/)
 end
 
 # --- missing API surface -------------------------------------------------
@@ -374,12 +396,7 @@ def stub_source(missing)
   lines.join("\n") + "\n"
 end
 
-if command == "api"
-  ARGV.delete("api")
-  name = ARGV[0]
-  gem = GEMS.find { |g| g[:name] == name }
-  abort "unknown gem #{name.inspect}" unless gem
-
+def api_surface(gem, dir, annotations: nil, driver: nil)
   shims_path = File.join(ROOT, "build", "corpus", "#{gem[:name]}.shims.cr")
   surface = []
   dropped = []
@@ -388,7 +405,8 @@ if command == "api"
   15.times do |round|
     File.write(shims_path, stub_source(surface))
     dropped += surface.select { |e| e[0] == :require_file }.map { |e| e[1] }
-    r = project(gem, gem_dir(gem), annotations: ANNOTATIONS, shims: shims_path, drop_requires: dropped)
+    r = project(gem, gem_dir(gem), annotations: annotations || ANNOTATIONS,
+                shims: shims_path, drop_requires: dropped, driver: driver)
     if r[:error].nil?
       status = "COMPILES"
       break
@@ -403,9 +421,18 @@ if command == "api"
     surface.concat(new_ones)
   end
 
-  puts format("%-16s %s", gem[:name], status)
-  puts "Missing API surface (#{surface.size}):"
-  surface.each do |(kind, name, method)|
+  { gem: gem, status: status, surface: surface }
+end
+
+if command == "api"
+  ARGV.delete("api")
+  name = ARGV[0]
+  gem = GEMS.find { |g| g[:name] == name }
+  abort "unknown gem #{name.inspect}" unless gem
+  r = api_surface(gem, gem_dir(gem))
+  puts format("%-16s %s", r[:gem][:name], r[:status])
+  puts "Missing API surface (#{r[:surface].size}):"
+  r[:surface].each do |(kind, name, method)|
     puts kind == :constant ? "  module/class #{name}" : "  #{name}.#{method}"
   end
   exit 0
@@ -421,6 +448,90 @@ if command == "annotate"
   puts "  #{r[:error]}" if r[:error]
   total = r[:annotations].values.sum(&:size)
   puts "  #{total} instance variable(s) annotated" if total > 0
+  exit 0
+end
+
+# Drive one gem as far as the compiler will take it, applying whichever fix the
+# current error supports: an instance-variable annotation, a mismatch widening,
+# or a stub for a missing API. Alternating matters -- a gem stops on an
+# inference error first, then a missing require, then another inference error,
+# so running the loops separately wastes their rounds.
+def drive(gem, dir, driver: nil, rounds: 20)
+  annotations_path = File.join(ROOT, "build", "corpus", "#{gem[:name]}.annotations.json")
+  shims_path = File.join(ROOT, "build", "corpus", "#{gem[:name]}.shims.cr")
+  annotations = {}
+  surface = []
+  dropped = []
+
+  log = nil
+  error = nil
+  last_round = 0
+
+  rounds.times do |round|
+    last_round = round
+    File.write(annotations_path, JSON.pretty_generate(annotations))
+    File.write(shims_path, stub_source(surface))
+    r = project(gem, dir, annotations: annotations_path, shims: shims_path,
+                drop_requires: dropped, driver: driver)
+    log = r[:log]
+    error = r[:error]
+    return { gem: gem, annotations: annotations, surface: surface, rounds: round, error: nil } if error.nil?
+
+    changed = 0
+
+    parse_inference_errors(log).each do |(klass, ivar)|
+      next if annotations.dig(klass, ivar)
+      (annotations[klass] ||= {})[ivar] = "Railcar::Any"
+      changed += 1
+    end
+
+    parse_mismatch_errors(log).each do |(ivar, klass, declared, offending)|
+      widened = [declared, offending].uniq.join(" | ")
+      next if annotations.dig(klass, ivar) == widened
+      (annotations[klass] ||= {})[ivar] = widened
+      changed += 1
+    end
+
+    new_api = parse_missing_api(log).reject { |entry| surface.include?(entry) }
+    unless new_api.empty?
+      surface.concat(new_api)
+      changed += new_api.size
+    end
+
+    break if changed.zero?
+  end
+
+  { gem: gem, annotations: annotations, surface: surface, rounds: last_round, error: error }
+end
+
+# --- consolidated report -------------------------------------------------
+#
+# Runs both loops over every driver gem and prints one table, so the remaining
+# work is a list rather than a hunt: what each gem needs annotated, what API it
+# is missing, and where its build finally stops.
+if command == "report"
+  rows = []
+
+  GEMS.select { |g| g[:tier] == :driver }.each do |gem|
+    dir = gem_dir(gem)
+    driver_path = File.join(ROOT, "build", "corpus", "#{gem[:name]}.driver.cr")
+    FileUtils.mkdir_p(File.dirname(driver_path))
+    File.write(driver_path, DRIVERS[gem[:name]] || "")
+
+    r = drive(gem, dir, driver: driver_path)
+    rows << r
+  end
+
+  puts format("%-16s %6s %8s %6s  %s", "gem", "ivars", "missing", "rounds", "status")
+  rows.each do |r|
+    status = r[:error].nil? ? "COMPILES" : "blocked"
+    puts format("%-16s %6d %8d %6d  %s", r[:gem][:name], r[:annotations].values.sum(&:size),
+                r[:surface].size, r[:rounds], status)
+    puts "    #{r[:error]}" if r[:error]
+    r[:surface].each do |(kind, name, method)|
+      puts kind == :constant ? "      needs namespace #{name}" : "      needs #{name}.#{method}"
+    end
+  end
   exit 0
 end
 
