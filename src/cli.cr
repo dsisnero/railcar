@@ -6,6 +6,7 @@ require "./filters/ruby_methods"
 require "./filters/index_access"
 require "./filters/attribute_reads"
 require "./filters/ivar_annotations"
+require "./filters/require_rewriter"
 require "./filters/recursive_lambdas"
 require "./filters/top_level_includes"
 require "./filters/forwardable"
@@ -83,6 +84,49 @@ observations_path = begin
   end
 end
 
+# The translation pipeline, shared by single-file and project modes.
+def transpile(source : String, path : String, observations_path : String?,
+              annotations_path : String?, requires : Railcar::RequireRewriter? = nil) : String
+  Railcar::Notes.reset
+
+  ast = Railcar::PrismTranslator.translate(source, path)
+  ast = requires.transform(ast) if requires
+
+  if annotations = annotations_path
+    ast = ast.transform(Railcar::IvarAnnotations.new(Railcar::IvarAnnotations.load(annotations)))
+  end
+
+  # Order matters: keyword folding runs first, or it would rewrite the named
+  # argument in a call that a later pass generated.
+  ast = ast.transform(Railcar::KeywordArguments.new)
+  ast = ast.transform(Railcar::Forwardable.new)
+  ast = ast.transform(Railcar::ModuleFunctions.new)
+  ast = ast.transform(Railcar::TopLevelIncludes.new)
+  ast = ast.transform(Railcar::RecursiveLambdas.new)
+  ast = ast.transform(Railcar::RubyMethods.new)
+  ast = ast.transform(Railcar::IndexAccess.new)
+  ast = ast.transform(Railcar::AttributeReads.new)
+
+  observed_returns = {} of String => String
+  observed_classes = Set(String).new
+  if observations = observations_path
+    loaded = Railcar::ObservationTypes.load(observations)
+    ast = ast.transform(Railcar::ApplyObservations.new(loaded))
+    ast = ast.transform(Railcar::AttributeTypes.new(loaded))
+    observed_returns = loaded.returns
+    observed_classes = loaded.observed_classes
+  end
+
+  ast = Railcar::EmptyCollectionTypes.apply(ast, observed_returns)
+  ast = ast.transform(Railcar::ArgumentCasts.new)
+  ast = ast.transform(Railcar::NilStripping.new)
+  ast = ast.transform(Railcar::UnsupportedStubs.new)
+
+  emitted = Railcar::Comments.emit(ast)
+  emitted = Railcar::Prelude.inject(emitted, observed_classes)
+  Crystal.format(emitted) rescue emitted
+end
+
 if idx = ARGV.index("--emit")
   path = ARGV[idx + 1]?
   unless path && File.exists?(path)
@@ -94,44 +138,9 @@ if idx = ARGV.index("--emit")
   Railcar::Notes.reset
 
   crystal = begin
-    ast = Railcar::PrismTranslator.translate(source, path)
-    # Externally supplied instance variable types (tools/annotate.rb).
-    if path = annotations_path
-      ast = ast.transform(Railcar::IvarAnnotations.new(Railcar::IvarAnnotations.load(path)))
-    end
-
-    # A self-referential lambda has no Crystal form as written.
-    # Order matters: keyword folding runs first, or it would rewrite the
-    # named argument in a call that a later pass generated.
-    ast = ast.transform(Railcar::KeywordArguments.new)
-    ast = ast.transform(Railcar::Forwardable.new)
-    ast = ast.transform(Railcar::ModuleFunctions.new)
-    ast = ast.transform(Railcar::TopLevelIncludes.new)
-    ast = ast.transform(Railcar::RecursiveLambdas.new)
-    # Crystal-target Ruby compatibility renames (e.g. .length -> .size).
-    ast = ast.transform(Railcar::RubyMethods.new)
-    ast = ast.transform(Railcar::IndexAccess.new)
-    ast = ast.transform(Railcar::AttributeReads.new)
-    # Observed parameter types, before literal inference so the annotations can
-    # feed it. Then Ruby's untyped collections get their element type.
-    observed_returns = {} of String => String
-    observed_classes = Set(String).new
-    if path = observations_path
-      observations = Railcar::ObservationTypes.load(path)
-      ast = ast.transform(Railcar::ApplyObservations.new(observations))
-      ast = ast.transform(Railcar::AttributeTypes.new(observations))
-      observed_returns = observations.returns
-      observed_classes = observations.observed_classes
-    end
-    ast = Railcar::EmptyCollectionTypes.apply(ast, observed_returns)
-    ast = ast.transform(Railcar::ArgumentCasts.new)
-    ast = ast.transform(Railcar::NilStripping.new)
-    ast = ast.transform(Railcar::UnsupportedStubs.new)
-    source = Railcar::Comments.emit(ast)
-    Railcar::Prelude.inject(source, observed_classes)
+    transpile(source, path, observations_path, annotations_path)
   rescue ex
-    # Unparseable input is the one case with nothing to emit. Record it so the
-    # caller still learns what happened, and produce a compilable stub.
+    # Unparseable input is the one case with nothing to emit.
     STDERR.puts "railcar: parse failed: #{ex.message}"
     STDERR.puts "railcar: emitting a stub for #{path}"
     "# railcar: could not parse #{path}\n# #{ex.message.try(&.gsub('\n', ' '))}\n"
@@ -151,6 +160,105 @@ if idx = ARGV.index("--emit")
       end
     end
   end
+  exit 0
+end
+
+# Project mode: transpile a directory tree, mirroring it.
+#
+#   railcar --project lib out/src
+#
+# Every .rb becomes a .cr at the same relative path, and `require` targets that
+# name a file in the tree are rewritten to relative requires, so the result is a
+# normal Crystal project rather than one amalgamated file.
+if idx = ARGV.index("--project")
+  src_dir = ARGV[idx + 1]?
+  out_dir = ARGV[idx + 2]?
+  unless src_dir && out_dir && Dir.exists?(src_dir)
+    STDERR.puts "usage: railcar --project <source-dir> <output-dir>"
+    exit 1
+  end
+
+  prefix = File.expand_path(src_dir) + "/"
+  entries = [] of {String, String}
+  Dir.glob(File.join(src_dir, "**", "*.rb")).sort.each do |path|
+    relative = File.expand_path(path).sub(prefix, "")
+    relative = relative[0...-3] if relative.ends_with?(".rb")
+    entries << {path, relative}
+  end
+
+  if entries.empty?
+    STDERR.puts "railcar --project: no .rb files under #{src_dir}"
+    exit 1
+  end
+
+  # Every emitted file, keyed by its path without extension.
+  files = {} of String => String
+  entries.each { |entry| files[entry[1]] = entry[1] }
+
+  written = 0
+  entries.each do |entry|
+    path = entry[0]
+    relative = entry[1]
+    target = File.join(out_dir, relative + ".cr")
+    Dir.mkdir_p(File.dirname(target))
+
+    rewriter = Railcar::RequireRewriter.new(files, relative)
+    crystal = begin
+      transpile(File.read(path), path, observations_path, annotations_path, rewriter)
+    rescue ex
+      STDERR.puts "railcar: parse failed: #{path}: #{ex.message}"
+      "# railcar: could not parse #{path}\n"
+    end
+
+    File.write(target, crystal)
+    written += 1
+  end
+
+  # Crystal requires a module to be defined before it is included, and Ruby
+  # does not. A file that includes a module defined elsewhere may therefore need
+  # a require its Ruby source never had.
+  definers = {} of String => String
+  entries.each do |entry|
+    relative = entry[1]
+    path = File.join(out_dir, relative + ".cr")
+    next unless File.exists?(path)
+    File.read(path).each_line do |line|
+      match = line.match(/^\s*(?:module|class)\s+([A-Z]\w*)/)
+      definers[match[1]] = relative if match
+    end
+  end
+
+  entries.each do |entry|
+    relative = entry[1]
+    path = File.join(out_dir, relative + ".cr")
+    next unless File.exists?(path)
+
+    content = File.read(path)
+    needed = [] of String
+    content.each_line do |line|
+      # The include target may be fully qualified; the definer map is keyed by
+      # the simple name.
+      match = line.match(/^\s*(?:include|extend)\s+([A-Z]\w*(?:::[A-Z]\w*)*)/)
+      next unless match
+      owner = definers[match[1].split("::").last]?
+      next unless owner && owner != relative
+      needed << owner unless needed.includes?(owner)
+    end
+    next if needed.empty?
+
+    # Same relative-path arithmetic as the require rewriter.
+    additions = needed.map do |owner|
+      depth = relative.includes?('/') ? relative.count('/') + 1 : 0
+      prefix = depth.zero? ? "./" : "./" + ("../" * depth)
+      "require \"#{prefix}#{owner}\""
+    end
+    lines = content.lines
+    insertion = lines.index { |l| !l.strip.empty? && !l.strip.starts_with?("#") } || 0
+    merged = lines[0, insertion] + additions.map { |a| a + "\n" } + lines[insertion..]
+    File.write(path, merged.join("\n"))
+  end
+
+  STDERR.puts "railcar: wrote #{written} file(s) to #{out_dir}"
   exit 0
 end
 
