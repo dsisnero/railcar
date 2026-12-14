@@ -1,0 +1,9 @@
+zero
+small
+big
+ok
+rescued boom
+[3, 2, 1]
+1
+2
+3

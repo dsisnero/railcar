@@ -311,6 +311,118 @@ module Railcar
           result
         end
 
+      # A clause reached on its own still translates to its statements, rather
+      # than being reported as dropped.
+      when Prism::EnsureNode
+        node.statements ? translate(node.statements.not_nil!) : Crystal::Nop.new
+
+      # --- Control flow with direct Crystal equivalents ---
+
+      when Prism::CaseNode
+        cond = node.predicate ? translate(node.predicate.not_nil!) : nil
+        whens = [] of Crystal::When
+        node.conditions.each do |branch|
+          next unless branch.is_a?(Prism::WhenNode)
+          w = branch.as(Prism::WhenNode)
+          whens << Crystal::When.new(
+            w.conditions.map { |c| translate(c) },
+            w.statements ? translate(w.statements.not_nil!) : nil)
+        end
+        else_body = case clause = node.else_clause
+                    when Prism::ElseNode
+                      clause.body ? translate(clause.body.not_nil!) : nil
+                    when Nil
+                      nil
+                    else
+                      translate(clause)
+                    end
+        locate(Crystal::Case.new(cond, whens, else_body, false), node)
+
+      when Prism::BeginNode
+        body = node.statements ? translate(node.statements.not_nil!) : Crystal::Nop.new
+        rescues = [] of Crystal::Rescue
+        if clause = node.rescue_clause
+          link = clause
+          while link
+            rescue_node = link.as(Prism::RescueNode)
+            types = rescue_node.exceptions.map { |e| translate(e) }
+            # Crystal's Rescue takes the variable's *name*, not a node.
+            name = case reference = rescue_node.reference
+                   when Prism::LocalVariableTargetNode then reference.name
+                   when Nil then nil
+                   else ""
+                   end
+            rescues << Crystal::Rescue.new(
+              rescue_node.statements ? translate(rescue_node.statements.not_nil!) : nil,
+              types.empty? ? nil : types,
+              name)
+            link = rescue_node.subsequent
+          end
+        end
+        else_body = case clause = node.else_clause
+                    when Prism::ElseNode
+                      clause.body ? translate(clause.body.not_nil!) : nil
+                    when Nil then nil
+                    else translate(clause)
+                    end
+        ensure_body = case clause = node.ensure_clause
+                      when Prism::EnsureNode
+                        clause.statements ? translate(clause.statements.not_nil!) : nil
+                      when Nil then nil
+                      else translate(clause)
+                      end
+        locate(Crystal::ExceptionHandler.new(body, rescues, else_body, ensure_body), node)
+
+      when Prism::WhileNode
+        body = node.statements ? translate(node.statements.not_nil!) : Crystal::Nop.new
+        locate(Crystal::While.new(translate(node.predicate), body), node)
+
+      when Prism::UntilNode
+        body = node.statements ? translate(node.statements.not_nil!) : Crystal::Nop.new
+        locate(Crystal::Until.new(translate(node.predicate), body), node)
+
+      when Prism::NextNode
+        locate(Crystal::Next.new(single_expression(node.arguments)), node)
+
+      when Prism::BreakNode
+        locate(Crystal::Break.new(single_expression(node.arguments)), node)
+
+      when Prism::YieldNode
+        exps = case arguments = node.arguments
+               when Prism::ArgumentsNode then arguments.arguments.map { |a| translate(a) }
+               when Nil then [] of Crystal::ASTNode
+               else [translate(arguments)]
+               end
+        locate(Crystal::Yield.new(exps), node)
+
+      # --- Operator assignment: all of these are native Crystal ---
+
+      when Prism::InstanceVariableOrWriteNode
+        locate(Crystal::OpAssign.new(
+          locate(Crystal::InstanceVar.new(node.name), node), "||",
+          translate(node.value)), node)
+
+      when Prism::InstanceVariableOperatorWriteNode
+        locate(Crystal::OpAssign.new(
+          locate(Crystal::InstanceVar.new(node.name), node), node.operator,
+          translate(node.value)), node)
+
+      when Prism::CallOperatorWriteNode
+        target = if receiver = node.receiver
+                   locate(Crystal::Call.new(translate(receiver), node.read_name), node)
+                 else
+                   locate(Crystal::Call.new(nil, node.read_name), node)
+                 end
+        locate(Crystal::OpAssign.new(target, node.operator, translate(node.value)), node)
+
+      when Prism::IndexOrWriteNode
+        locate(Crystal::OpAssign.new(index_target(node.receiver, node.arguments, node),
+          "||", translate(node.value)), node)
+
+      when Prism::IndexOperatorWriteNode
+        locate(Crystal::OpAssign.new(index_target(node.receiver, node.arguments, node),
+          node.operator, translate(node.value)), node)
+
       when Prism::ClassVariableReadNode
         locate(Crystal::ClassVar.new(node.name), node)
 
@@ -548,6 +660,32 @@ module Railcar
         node.receiver = Crystal::Var.new("self") if node.receiver.nil?
         demote_to_class_methods(node.body)
       end
+    end
+
+    # A single expression from an optional ArgumentsNode (`next 1`, `break x`).
+    private def single_expression(arguments : Prism::Node?) : Crystal::ASTNode?
+      case arguments
+      when Nil then nil
+      when Prism::ArgumentsNode
+        args = arguments.arguments
+        return nil if args.empty?
+        return translate(args[0]) if args.size == 1
+        Crystal::Expressions.new(args.map { |a| translate(a) })
+      else
+        translate(arguments)
+      end
+    end
+
+    # The `receiver[args]` call that an indexed operator assignment targets.
+    private def index_target(receiver : Prism::Node?, arguments : Prism::Node?,
+                             node : Prism::Node) : Crystal::ASTNode
+      obj = receiver ? translate(receiver) : nil
+      args = case arguments
+             when Prism::ArgumentsNode then arguments.arguments.map { |a| translate(a) }
+             when Nil then [] of Crystal::ASTNode
+             else [translate(arguments)]
+             end
+      locate(Crystal::Call.new(obj, "[]", args), node)
     end
 
     # ReturnNode wraps its arguments in an ArgumentsNode; Crystal::Return takes

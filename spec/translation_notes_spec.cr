@@ -21,42 +21,42 @@ describe "translation notes" do
   end
 
   it "still emits output for a construct it cannot translate" do
-    out = translate_with_marks("case x\nwhen 1 then puts 1\nend\n")
+    out = translate_with_marks("x = defined?(foo)\nputs x.inspect\n")
     out.should_not be_empty
     out.should contain("TODO(railcar")
   end
 
   it "marks an unsupported construct with a stable code and its source location" do
-    out = translate_with_marks("case x\nwhen 1 then puts 1\nend\n")
-    out.should contain("T025 CaseNode")
-    out.should contain("sample.rb:1:1")
+    out = translate_with_marks("x = defined?(foo)\nputs x.inspect\n")
+    out.should contain("T046 DefinedNode")
+    out.should contain("sample.rb:1:5")
   end
 
   it "explains what was emitted instead, not just what failed" do
-    out = translate_with_marks("case x\nwhen 1 then puts 1\nend\n")
-    out.should contain("branches were emitted as sequential expressions")
+    out = translate_with_marks("x = defined?(foo)\nputs x.inspect\n")
+    out.should contain("runtime reflection primitive")
   end
 
   it "places the marker inline, above the code it describes" do
-    out = translate_with_marks("x = 1\nwhile x < 5\n  x += 1\nend\n")
+    out = translate_with_marks("x = 1\ny = defined?(x)\nputs y.inspect\n")
     lines = out.lines
-    idx = lines.index { |l| l.includes?("TODO(railcar T149 WhileNode)") }
+    idx = lines.index { |l| l.includes?("TODO(railcar T046 DefinedNode)") }
     idx.should_not be_nil
     # The marker must precede the condition it degraded, not trail the file.
-    lines[(idx.not_nil! + 1)..].join.should contain("x < 5")
+    lines[(idx.not_nil! + 1)..].join('\n').should contain("y =")
   end
 
   it "summarises every distinct marker once in the file header" do
-    out = translate_with_marks("case a\nwhen 1 then 1\nend\ncase b\nwhen 2 then 2\nend\n")
+    out = translate_with_marks("a = defined?(x)\nb = defined?(y)\n")
     out.lines.first.should contain("railcar:")
     header_end = out.index("#\n").not_nil!
     header = out.byte_slice(0, header_end)
-    header.scan(/\[T\d{3} \w+\]/).size.should eq 2 # CaseNode + WhenNode
-    header.should contain("[T025 CaseNode] x2")
+    header.scan(/\[T\d{3} \w+\]/).size.should eq 1 # DefinedNode
+    header.should contain("[T046 DefinedNode] x2")
   end
 
   it "keeps the emitted Crystal compilable" do
-    out = translate_with_marks("case x\nwhen 1 then puts 1\nelse puts 2\nend\n")
+    out = translate_with_marks("x = defined?(foo)\nputs x.inspect\n")
     # Comments must not swallow following code: strip them and the remainder
     # must still parse.
     # String#lines chomps by default (Crystal, unlike Ruby); chomp: false keeps
@@ -66,7 +66,7 @@ describe "translation notes" do
   end
 
   it "reset clears both the note list and the per-node tags" do
-    translate_with_marks("case x\nwhen 1 then 1\nend\n")
+    translate_with_marks("x = defined?(foo)\n")
     Railcar::Notes.all.should_not be_empty
     Railcar::Notes.reset
     Railcar::Notes.all.should be_empty

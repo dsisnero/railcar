@@ -355,6 +355,176 @@ module Prism
     end
   end
 
+  class CaseNode < Node
+    property predicate : Node? = nil
+    property conditions : Array(Node) = [] of Node
+    property else_clause : Node? = nil
+
+    def children : Array(Node)
+      result = [] of Node
+      result << predicate.not_nil! if predicate
+      result.concat(conditions)
+      result << else_clause.not_nil! if else_clause
+      result
+    end
+  end
+
+  class WhenNode < Node
+    property conditions : Array(Node) = [] of Node
+    property statements : Node? = nil
+
+    def children : Array(Node)
+      result = [] of Node
+      result.concat(conditions)
+      result << statements.not_nil! if statements
+      result
+    end
+  end
+
+  class BeginNode < Node
+    property statements : Node? = nil
+    property rescue_clause : Node? = nil
+    property else_clause : Node? = nil
+    property ensure_clause : Node? = nil
+
+    def children : Array(Node)
+      result = [] of Node
+      result << statements.not_nil! if statements
+      result << rescue_clause.not_nil! if rescue_clause
+      result << else_clause.not_nil! if else_clause
+      result << ensure_clause.not_nil! if ensure_clause
+      result
+    end
+  end
+
+  class RescueNode < Node
+    property exceptions : Array(Node) = [] of Node
+    property reference : Node? = nil
+    property statements : Node? = nil
+    property subsequent : Node? = nil
+
+    def children : Array(Node)
+      result = [] of Node
+      result.concat(exceptions)
+      result << reference.not_nil! if reference
+      result << statements.not_nil! if statements
+      result << subsequent.not_nil! if subsequent
+      result
+    end
+  end
+
+  class EnsureNode < Node
+    property statements : Node? = nil
+
+    def children : Array(Node)
+      statements ? [statements.not_nil!] : [] of Node
+    end
+  end
+
+  class WhileNode < Node
+    property predicate : Node = GenericNode.new(0)
+    property statements : Node? = nil
+
+    def children : Array(Node)
+      statements ? [predicate, statements.not_nil!] : [predicate]
+    end
+  end
+
+  class UntilNode < Node
+    property predicate : Node = GenericNode.new(0)
+    property statements : Node? = nil
+
+    def children : Array(Node)
+      statements ? [predicate, statements.not_nil!] : [predicate]
+    end
+  end
+
+  class NextNode < Node
+    property arguments : Node? = nil
+
+    def children : Array(Node)
+      arguments ? [arguments.not_nil!] : [] of Node
+    end
+  end
+
+  class BreakNode < Node
+    property arguments : Node? = nil
+
+    def children : Array(Node)
+      arguments ? [arguments.not_nil!] : [] of Node
+    end
+  end
+
+  class YieldNode < Node
+    property arguments : Node? = nil
+
+    def children : Array(Node)
+      arguments ? [arguments.not_nil!] : [] of Node
+    end
+  end
+
+  class IndexOrWriteNode < Node
+    property receiver : Node? = nil
+    property arguments : Node? = nil
+    property value : Node = GenericNode.new(0)
+
+    def children : Array(Node)
+      result = [] of Node
+      result << receiver.not_nil! if receiver
+      result << arguments.not_nil! if arguments
+      result << value
+      result
+    end
+  end
+
+  class IndexOperatorWriteNode < Node
+    property receiver : Node? = nil
+    property arguments : Node? = nil
+    property operator : String = ""
+    property value : Node = GenericNode.new(0)
+
+    def children : Array(Node)
+      result = [] of Node
+      result << receiver.not_nil! if receiver
+      result << arguments.not_nil! if arguments
+      result << value
+      result
+    end
+  end
+
+  class CallOperatorWriteNode < Node
+    property receiver : Node? = nil
+    property read_name : String = ""
+    property operator : String = ""
+    property value : Node = GenericNode.new(0)
+
+    def children : Array(Node)
+      result = [] of Node
+      result << receiver.not_nil! if receiver
+      result << value
+      result
+    end
+  end
+
+  class InstanceVariableOrWriteNode < Node
+    property name : String = ""
+    property value : Node = GenericNode.new(0)
+
+    def children : Array(Node)
+      [value]
+    end
+  end
+
+  class InstanceVariableOperatorWriteNode < Node
+    property name : String = ""
+    property operator : String = ""
+    property value : Node = GenericNode.new(0)
+
+    def children : Array(Node)
+      [value]
+    end
+  end
+
   class ClassVariableReadNode < Node
     property name : String = ""
   end

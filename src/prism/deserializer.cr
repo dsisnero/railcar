@@ -165,6 +165,13 @@ module Prism
         skip_optional_location # opening_loc
         skip_optional_location # closing_loc
         node
+      when 151 # YieldNode: location, location?, node?, location?
+        node = YieldNode.new
+        skip_location
+        skip_optional_location
+        node.arguments = read_optional_node
+        skip_optional_location
+        node
       when 2 # AliasMethodNode: node, node, location
         node = AliasMethodNode.new
         node.new_name = read_node
@@ -296,6 +303,115 @@ module Prism
         node.name = read_optional_constant_name
         skip_optional_location
         skip_location
+        node
+      when 11 # BeginNode: location?, node?, node?, node?, node?, location?
+        node = BeginNode.new
+        skip_optional_location # begin_keyword_loc
+        node.statements = read_optional_node
+        node.rescue_clause = read_optional_node
+        node.else_clause = read_optional_node
+        node.ensure_clause = read_optional_node
+        skip_optional_location # end_keyword_loc
+        node
+      when 17 # BreakNode: node?, location
+        node = BreakNode.new
+        node.arguments = read_optional_node
+        skip_location
+        node
+      when 20 # CallOperatorWriteNode: node?, loc?, loc?, constant, constant, constant, loc, node
+        node = CallOperatorWriteNode.new
+        node.receiver = read_optional_node
+        skip_optional_location
+        skip_optional_location
+        node.read_name = read_constant
+        read_constant # write_name
+        node.operator = read_constant
+        skip_location
+        node.value = read_node
+        node
+      when 25 # CaseNode: node?, node[], node?, location, location
+        node = CaseNode.new
+        node.predicate = read_optional_node
+        node.conditions = read_node_array
+        node.else_clause = read_optional_node
+        skip_location
+        skip_location
+        node
+      when 73 # IndexOperatorWriteNode: node?, loc?, loc, node?, loc, node?, constant, loc, node
+        node = IndexOperatorWriteNode.new
+        node.receiver = read_optional_node
+        skip_optional_location
+        skip_location
+        node.arguments = read_optional_node
+        skip_location
+        read_optional_node # block
+        node.operator = read_constant
+        skip_location
+        node.value = read_node
+        node
+      when 74 # IndexOrWriteNode: node?, loc?, loc, node?, loc, node?, loc, node
+        node = IndexOrWriteNode.new
+        node.receiver = read_optional_node
+        skip_optional_location
+        skip_location
+        node.arguments = read_optional_node
+        skip_location
+        read_optional_node # block
+        skip_location
+        node.value = read_node
+        node
+      when 77 # InstanceVariableOperatorWriteNode: constant, loc, loc, node, constant
+        node = InstanceVariableOperatorWriteNode.new
+        node.name = read_constant
+        skip_location
+        skip_location
+        node.value = read_node
+        node.operator = read_constant
+        node
+      when 78 # InstanceVariableOrWriteNode: constant, location, location, node
+        node = InstanceVariableOrWriteNode.new
+        node.name = read_constant
+        skip_location
+        skip_location
+        node.value = read_node
+        node
+      when 107 # NextNode: node?, location
+        node = NextNode.new
+        node.arguments = read_optional_node
+        skip_location
+        node
+      when 129 # RescueNode: location, node[], location?, node?, location?, node?, node?
+        node = RescueNode.new
+        skip_location
+        node.exceptions = read_node_array
+        skip_optional_location
+        node.reference = read_optional_node
+        skip_optional_location
+        node.statements = read_optional_node
+        node.subsequent = read_optional_node
+        node
+      when 147 # UntilNode: location, location?, location?, node, node?
+        node = UntilNode.new
+        skip_location
+        skip_optional_location
+        skip_optional_location
+        node.predicate = read_node
+        node.statements = read_optional_node
+        node
+      when 148 # WhenNode: location, node[], location?, node?
+        node = WhenNode.new
+        skip_location
+        node.conditions = read_node_array
+        skip_optional_location
+        node.statements = read_optional_node
+        node
+      when 149 # WhileNode: location, location?, location?, node, node?
+        node = WhileNode.new
+        skip_location
+        skip_optional_location
+        skip_optional_location
+        node.predicate = read_node
+        node.statements = read_optional_node
         node
       when 30 # ClassVariableReadNode: constant
         node = ClassVariableReadNode.new
