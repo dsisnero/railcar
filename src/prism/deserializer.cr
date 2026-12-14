@@ -639,6 +639,13 @@ module Prism
         skip_optional_location           # equal_loc
         skip_optional_location           # end_keyword_loc
         node
+      when 46 # DefinedNode: location?, node, location?, location
+        node = DefinedNode.new
+        skip_optional_location
+        node.value = read_node
+        skip_optional_location
+        skip_location
+        node
       when 47 # ElseNode: location, node?, location?
         node = ElseNode.new
         skip_location          # else_keyword_loc

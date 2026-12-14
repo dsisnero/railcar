@@ -633,6 +633,14 @@ module Prism
   end
 
   # `&:method` -- the block shorthand, whose argument is a symbol.
+  class DefinedNode < Node
+    property value : Node = GenericNode.new(0)
+
+    def children : Array(Node)
+      [value]
+    end
+  end
+
   class InterpolatedSymbolNode < Node
     property parts : Array(Node) = [] of Node
 

@@ -141,7 +141,14 @@ def transpile(source : String, path : String, observations_path : String?,
   emitted = Railcar::Comments.emit(ast)
   emitted = Railcar::Prelude.inject(emitted, observed_classes)
   emitted = Railcar::Shims.inject(emitted)
-  Crystal.format(emitted) rescue emitted
+  formatted = Crystal.format(emitted) rescue emitted
+
+  # Crystal's formatter rewrites `def f; yield; end` into `def f(&)`, and an
+  # anonymous block argument makes the block *required* -- so a Ruby method that
+  # yields optionally stops compiling the moment it is formatted. The `(&)` is
+  # not something this translator emits, so removing it restores the intended
+  # signature.
+  formatted.gsub(/(\bdef\s+(?:self\.)?[^\s(]+)\(&\)/, "\\1")
 end
 
 if idx = ARGV.index("--emit")
@@ -163,7 +170,6 @@ if idx = ARGV.index("--emit")
     "# railcar: could not parse #{path}\n# #{ex.message.try(&.gsub('\n', ' '))}\n"
   end
 
-  crystal = (Crystal.format(crystal) rescue crystal)
   print crystal
   print "\n" unless crystal.ends_with?('\n')
 

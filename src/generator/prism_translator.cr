@@ -139,7 +139,19 @@ module Railcar
           splat_index: params[:splat_index],
           block_arg: params[:block_arg],
           double_splat: params[:double_splat])
-        locate(crystal_def, node)
+        crystal_def = locate(crystal_def, node)
+
+        # A method that both yields and tests block_given? is calling-optional in
+        # Ruby, but Crystal refuses to call a yielding method without a block --
+        # even inside a block_given? guard, and a block argument cannot have a
+        # default. This is a real divergence, so it is marked rather than
+        # silently emitted.
+        if yields_and_tests_block?(body)
+          note = record_note("OptionalBlockYield", node)
+          Notes.tag(crystal_def, note)
+        end
+
+        crystal_def
 
       # --- Method calls ---
       when Prism::CallNode
@@ -191,6 +203,11 @@ module Railcar
 
       # Crystal has no interpolated-symbol literal; a string converted with
       # to_sym is the same value.
+      # `defined?` is a compile-time question in Ruby that Crystal answers with
+      # different primitives depending on what is being asked.
+      when Prism::DefinedNode
+        translate_defined(node)
+
       when Prism::InterpolatedSymbolNode
         parts = node.parts.map do |part|
           part.is_a?(Prism::StringNode) ?
@@ -665,6 +682,19 @@ module Railcar
         end
       end
 
+      # `define_method(:name) { body }` with a literal name is a plain
+      # definition. A dynamic name cannot be lowered: Crystal has no runtime
+      # method definition, and that stays marked.
+      if node.name == "define_method" && node.block.is_a?(Prism::BlockNode) &&
+         (name_node = node.arg_nodes.first?) && name_node.is_a?(Prism::SymbolNode)
+        block = node.block.as(Prism::BlockNode)
+        args = block.parameters.is_a?(Prism::BlockParametersNode) ?
+          build_block_parameters(block.parameters)[0].map { |v| Crystal::Arg.new(v.name) } :
+          [] of Crystal::Arg
+        body = block.body ? translate(block.body.not_nil!) : Crystal::Nop.new
+        return locate(Crystal::Def.new(name_node.as(Prism::SymbolNode).value, args, body: body), node)
+      end
+
       # Capability probes. `String.method_defined?(:encode)` and friends guard
       # compatibility branches in Ruby; Crystal cannot introspect methods, and
       # the guarded branch is the one that matters, so the probe answers true.
@@ -787,6 +817,84 @@ module Railcar
       # AST renders as. Writing our own printer is the only way to change that;
       # the parens are valid, formatter-stable Crystal, so they stay.
       locate(call, node)
+    end
+
+    # Does this body both yield and ask whether a block was given? Two separate
+    # walks rather than one that accumulates, because a recursive local lambda
+    # cannot refer to itself in Crystal -- the same restriction this translator
+    # lowers for Ruby code.
+    private def yields_and_tests_block?(node : Crystal::ASTNode?) : Bool
+      contains_yield?(node) && contains_block_given?(node)
+    end
+
+    private def contains_yield?(node : Crystal::ASTNode?) : Bool
+      return false unless node
+      case node
+      when Crystal::Yield
+        true
+      when Crystal::Expressions
+        node.as(Crystal::Expressions).expressions.any? { |e| contains_yield?(e) }
+      when Crystal::Call
+        call = node.as(Crystal::Call)
+        contains_yield?(call.obj) || call.args.any? { |a| contains_yield?(a) } ||
+          contains_yield?(call.block.try(&.body))
+      when Crystal::If, Crystal::Unless
+        contains_yield?(node.cond) || contains_yield?(node.then) || contains_yield?(node.else)
+      when Crystal::While, Crystal::Until, Crystal::Block
+        contains_yield?(node.body)
+      else
+        false
+      end
+    end
+
+    private def contains_block_given?(node : Crystal::ASTNode?) : Bool
+      return false unless node
+      case node
+      when Crystal::Call
+        call = node.as(Crystal::Call)
+        return true if call.name == "block_given?" && call.obj.nil?
+        contains_block_given?(call.obj) || call.args.any? { |a| contains_block_given?(a) } ||
+          contains_block_given?(call.block.try(&.body))
+      when Crystal::Expressions
+        node.as(Crystal::Expressions).expressions.any? { |e| contains_block_given?(e) }
+      when Crystal::If, Crystal::Unless
+        contains_block_given?(node.cond) || contains_block_given?(node.then) ||
+          contains_block_given?(node.else)
+      when Crystal::While, Crystal::Until, Crystal::Block
+        contains_block_given?(node.body)
+      else
+        false
+      end
+    end
+
+    # The three shapes `defined?` actually takes in real code:
+    #
+    #   defined?(yield)   53 of Sequel's 136 occurrences: "was a block given?"
+    #                     -- exactly what block_given? answers.
+    #   defined?(CONST)   a constant-existence guard; Crystal resolves
+    #                     constants statically, so the honest answer is true
+    #                     when the port defines it, which it does here.
+    #   defined?(super)   "does a parent method exist?" -- no Crystal
+    #                     equivalent; assumed true and marked.
+    private def translate_defined(node : Prism::DefinedNode) : Crystal::ASTNode
+      inner = node.value
+
+      if inner.is_a?(Prism::YieldNode) && inner.as(Prism::YieldNode).arguments.nil?
+        return locate(Crystal::Call.new(nil, "block_given?"), node)
+      end
+
+      if inner.is_a?(Prism::ConstantReadNode) || inner.is_a?(Prism::ConstantPathNode) ||
+         inner.is_a?(Prism::ForwardingSuperNode) || inner.is_a?(Prism::SuperNode)
+        note = record_note("CapabilityProbe", node)
+        result = locate(Crystal::BoolLiteral.new(true), node)
+        Notes.tag(result, note)
+        return result
+      end
+
+      note = record_note("DefinedNode", node)
+      result = locate(Crystal::BoolLiteral.new(true), node)
+      Notes.tag(result, note)
+      result
     end
 
     # `&:to_s` -> a block whose body calls to_s on its argument.
