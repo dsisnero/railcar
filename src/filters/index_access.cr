@@ -21,6 +21,13 @@ require "compiler/crystal/syntax"
 
 module Railcar
   class IndexAccess < Crystal::Transformer
+    # An assignment target is not a read. `h[k] ||= v` must keep `[]`, or the
+    # result is `h[k]? ||= v`, which does not parse.
+    def transform(node : Crystal::OpAssign) : Crystal::ASTNode
+      node.value = node.value.transform(self)
+      node
+    end
+
     def transform(node : Crystal::Call) : Crystal::ASTNode
       node.obj = node.obj.try(&.transform(self))
       node.args = node.args.map(&.transform(self).as(Crystal::ASTNode))
