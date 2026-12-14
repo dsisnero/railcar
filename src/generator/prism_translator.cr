@@ -19,6 +19,12 @@ require "./translation_notes"
 
 module Railcar
   class PrismTranslator
+    # Guards recursive eval translation: `eval(eval(...))` is legal Ruby and
+    # would otherwise recurse until the stack gives out. Class-level because
+    # each nested translation constructs a new translator.
+    @@eval_depth : Int32 = 0
+    MAX_EVAL_DEPTH = 3
+
     @source : String
     @filename : String
     @line_offsets : Array(Int32)
@@ -609,6 +615,27 @@ module Railcar
     UNARY_LITERAL = %w[+@ -@]
 
     private def translate_call(node : Prism::CallNode) : Crystal::ASTNode
+      # `instance_eval`/`eval` with a *literal* source string is statically
+      # known, so the Ruby inside it is translated and spliced in directly.
+      # Crystal cannot evaluate strings at runtime, but it does not have to when
+      # the string is right there.
+      #
+      # A dynamic argument cannot be handled this way: mustache builds its
+      # source at runtime from the template, and no macro can see that. The
+      # compile-time route for such code is a macro using `run` or `read_file`,
+      # which is a port decision rather than a translation.
+      if node.name.in?("instance_eval", "class_eval", "module_eval", "eval") &&
+         (source_node = node.arg_nodes.first?) && source_node.is_a?(Prism::StringNode) &&
+         @@eval_depth < MAX_EVAL_DEPTH
+        begin
+          @@eval_depth += 1
+          inner = PrismTranslator.translate(source_node.as(Prism::StringNode).value, @filename)
+          return locate(inner, node)
+        ensure
+          @@eval_depth -= 1
+        end
+      end
+
       # Capability probes. `String.method_defined?(:encode)` and friends guard
       # compatibility branches in Ruby; Crystal cannot introspect methods, and
       # the guarded branch is the one that matters, so the probe answers true.

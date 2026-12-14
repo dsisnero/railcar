@@ -12,6 +12,7 @@ require "./filters/constant_hoist"
 require "./filters/reserved_methods"
 require "./filters/conditional_arguments"
 require "./filters/conditional_types"
+require "./filters/hoist_defs"
 require "./filters/recursive_lambdas"
 require "./filters/top_level_includes"
 require "./filters/forwardable"
@@ -112,6 +113,7 @@ def transpile(source : String, path : String, observations_path : String?,
   ast = ast.transform(Railcar::ConstantHoist.new)
   ast = ast.transform(Railcar::ReservedMethods.new)
   ast = ast.transform(Railcar::ConditionalTypes.new)
+  ast = ast.transform(Railcar::HoistDefs.new)
   ast = ast.transform(Railcar::RubyMethods.new)
   ast = ast.transform(Railcar::IndexAccess.new)
   ast = ast.transform(Railcar::AttributeReads.new)

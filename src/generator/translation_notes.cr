@@ -87,6 +87,7 @@ module Railcar
       # Not a Prism construct: emitted by a lowering pass rather than the
       # translator, so it carries the synthetic code T000.
       "CapabilityProbe"           => "method_defined?/respond_to? cannot be answered by Crystal, which has no method introspection; the probe was emitted as true because the guarded branch is the one that matters. Review if the false branch carries behaviour you need",
+      "HoistedDef"                => "a method definition was moved from a method body to its enclosing type, because Crystal only allows defs in a type body. This is what instance_eval of a literal definition does at runtime in Ruby; here it happens unconditionally at compile time",
       "ConditionalType"           => "a class or module declaration was guarded by a condition and the guard was dropped: Crystal requires types to exist statically and cannot declare them conditionally. Ruby uses these guards for version compatibility, so the guarded branch is usually the one that matters",
       "ReservedNilQuestion"       => "the Ruby definition of nil? returned false unconditionally and was dropped: Crystal reserves nil? as a pseudo-method, and its built-in already answers false for every non-nil object, so the behaviour is unchanged",
       "ReservedMethod"            => "this method name is reserved by Crystal and cannot be redefined. Renaming it would change what call sites mean, so it was left in place and will fail to compile; port it by hand",
