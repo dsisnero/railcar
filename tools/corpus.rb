@@ -70,6 +70,11 @@ GEMS = [
     repo: "https://github.com/gettalong/hexapdf.git",      ref: "v1.12.1" },
   { name: "rouge",          version: "5.1.0",  tier: :census,
     repo: "https://github.com/rouge-ruby/rouge.git",       ref: "v5.1.0" },
+  # ruby-lsp is the main consumer of Ruby's own type tooling: its repository
+  # ships Sorbet/Tapioca RBIs and uses RBS through its indexer, making it the
+  # real-world probe for bringing Ruby type information into a Crystal port.
+  { name: "ruby-lsp",       version: "0.26.11", tier: :census,
+    repo: "https://github.com/Shopify/ruby-lsp.git",       ref: "v0.26.11" },
 ]
 
 # A driver forces the gem's own code to be instantiated and exercised. Without

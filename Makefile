@@ -68,7 +68,8 @@ report: $(BUILD_DIR)/railcar
 # Transpile every example gem into a mirrored Crystal project tree with
 # `railcar --project` (one .cr per .rb, requires rewritten to relative paths)
 # under build/projects/<gem>/. Covers all gems in tools/corpus.rb: the four
-# driver gems plus the sequel, solid_cache, hexapdf and rouge census gems.
+# driver gems plus the sequel, solid_cache, hexapdf, rouge and ruby-lsp census
+# gems.
 projects: $(BUILD_DIR)/railcar
 	ruby tools/corpus.rb projects
 
