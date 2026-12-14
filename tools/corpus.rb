@@ -391,9 +391,17 @@ def stub_source(missing)
       next unless method
       owner = name
       lines << (BUILTIN_STRUCTS.include?(owner) ? "struct #{owner}" : "class #{owner}")
-      lines << "  def self.#{method}(*args, **opts) : Railcar::Any"
-      lines << "    raise NotImplementedError.new(\"railcar shim: #{owner}.#{method}\")"
-      lines << "  end"
+      # Crystal setters take exactly one parameter, so a stubbed `x=` cannot be
+      # a splat.
+      if method.end_with?("=")
+        lines << "  def self.#{method}(value : Railcar::Any) : Railcar::Any"
+        lines << "    raise NotImplementedError.new(\"railcar shim: #{owner}.#{method}\")"
+        lines << "  end"
+      else
+        lines << "  def self.#{method}(*args, **opts) : Railcar::Any"
+        lines << "    raise NotImplementedError.new(\"railcar shim: #{owner}.#{method}\")"
+        lines << "  end"
+      end
       lines << "end"
     end
   end

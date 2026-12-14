@@ -26,6 +26,7 @@ require "./filters/empty_collection_types"
 require "./filters/apply_observations"
 require "./generator/observation_types"
 require "./generator/prelude"
+require "./generator/shims"
 require "./generator/type_inference"
 require "json"
 require "./generator/comment_emitter"
@@ -139,6 +140,7 @@ def transpile(source : String, path : String, observations_path : String?,
 
   emitted = Railcar::Comments.emit(ast)
   emitted = Railcar::Prelude.inject(emitted, observed_classes)
+  emitted = Railcar::Shims.inject(emitted)
   Crystal.format(emitted) rescue emitted
 end
 
