@@ -98,6 +98,15 @@ describe Railcar::PrismTranslator do
     end
   end
 
+  describe "multiple assignment" do
+    it "destructures a nested group through a temporary" do
+      result = translate("(c, d), e = [1, 2], 3")
+      result.should contain "c, d ="
+      result.should contain "e"
+      result.should_not contain "__railcar_destructure1, e = c"
+    end
+  end
+
   describe "splat and post parameters" do
     it "turns the rest parameter into an Array in the body" do
       result = translate("def f(*args)\n  args.inspect\nend")

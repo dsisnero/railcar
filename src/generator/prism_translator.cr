@@ -24,6 +24,7 @@ module Railcar
     # each nested translation constructs a new translator.
     @@eval_depth : Int32 = 0
     @@block_temp : Int32 = 0
+    @@destructure_temp : Int32 = 0
     MAX_EVAL_DEPTH = 3
 
     @source : String
@@ -1141,6 +1142,19 @@ module Railcar
                  [translate(value)]
                end
 
+      # Nested destructuring `(c, d), e = [1, 2], 3` cannot be expressed as a
+      # flat Crystal MultiAssign; bind each nested group to a temporary first
+      # and unpack it in a follow-up assignment.
+      if has_nested_target?(node)
+        statements = [] of Crystal::ASTNode
+        prism_targets = [] of Prism::Node
+        prism_targets.concat(node.lefts)
+        prism_targets << node.rest.not_nil! if node.rest
+        prism_targets.concat(node.rights)
+        emit_multi_assign(prism_targets, values, statements)
+        return locate(Crystal::Expressions.new(statements), node)
+      end
+
       # Crystal forbids multiple assignment to constants. Ruby's meaning is
       # sequential, so split it into individual assignments when the shapes
       # line up, and leave the marker path otherwise.
@@ -1184,6 +1198,63 @@ module Railcar
       end
 
       assign
+    end
+
+    private def has_nested_target?(node : Prism::MultiWriteNode) : Bool
+      return true if node.lefts.any? { |t| nested_target?(t) }
+      return true if node.rights.any? { |t| nested_target?(t) }
+      if rest = node.rest
+        return true if nested_target?(rest)
+      end
+      false
+    end
+
+    private def nested_target?(node : Prism::Node) : Bool
+      case node
+      when Prism::MultiTargetNode then true
+      when Prism::SplatNode
+        (expr = node.expression) ? nested_target?(expr) : false
+      else
+        false
+      end
+    end
+
+    private def emit_multi_assign(targets : Array(Prism::Node),
+                                  values : Array(Crystal::ASTNode),
+                                  statements : Array(Crystal::ASTNode)) : Nil
+      nested = [] of {Prism::MultiTargetNode, Crystal::Var}
+      crystal_targets = [] of Crystal::ASTNode
+      targets.each do |target|
+        if target.is_a?(Prism::MultiTargetNode)
+          @@destructure_temp += 1
+          temp = Crystal::Var.new("__railcar_destructure#{@@destructure_temp}")
+          crystal_targets << temp
+          nested << {target.as(Prism::MultiTargetNode), temp}
+        else
+          crystal_targets << multi_target(target)
+        end
+      end
+
+      statements << Crystal::MultiAssign.new(crystal_targets, values)
+
+      # Crystal collects a splat target as a Tuple; Ruby collects an Array.
+      targets.each do |target|
+        if target.is_a?(Prism::SplatNode) &&
+           (expr = target.expression).is_a?(Prism::LocalVariableTargetNode)
+          name = expr.as(Prism::LocalVariableTargetNode).name
+          statements << Crystal::Assign.new(
+            Crystal::Var.new(name),
+            Crystal::Call.new(Crystal::Var.new(name), "to_a"))
+        end
+      end
+
+      nested.each do |target, temp|
+        inner_targets = [] of Prism::Node
+        inner_targets.concat(target.lefts)
+        inner_targets << target.rest.not_nil! if target.rest
+        inner_targets.concat(target.rights)
+        emit_multi_assign(inner_targets, [temp.clone.as(Crystal::ASTNode)], statements)
+      end
     end
 
     # A multi-assignment target is a variable reference, optionally splatted.
