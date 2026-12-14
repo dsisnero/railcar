@@ -24,6 +24,20 @@ describe Railcar::RubyMethods do
     result.should_not contain "%p"
   end
 
+  it "uses half-away-from-zero rounding like Ruby" do
+    ruby_methods("12.345.round(2)").should contain "mode: :ties_away"
+  end
+
+  it "passes the away-from-zero mode to zero-argument round" do
+    ruby_methods("2.5.round").should contain ":ties_away"
+  end
+
+  it "maps Ruby's half: :even to ties-even" do
+    result = ruby_methods("2.5.round(half: :even)")
+    result.should contain ":ties_even"
+    result.should_not contain "half:"
+  end
+
   it "ignores an escaped %% before a literal p" do
     result = ruby_methods(%(format("%%p")))
     result.should contain "%%p"

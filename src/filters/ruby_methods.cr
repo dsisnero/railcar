@@ -221,6 +221,46 @@ module Railcar
         return formatted
       end
 
+      # Ruby rounds halfway cases away from zero (12.345.round(2) == 12.35,
+      # 2.5.round == 3); Crystal's Number#round defaults to ties-to-even
+      # (12.34, 2). Crystal has the Ruby mode under mode: :ties_away. Ruby's
+      # half: :up/:even keyword maps onto the same modes.
+      if node.name == "round" && node.obj && node.block.nil?
+        applied = false
+        if named = node.named_args
+          if half = named.find { |na| na.name == "half" }
+            value = half.value
+            if value.is_a?(Crystal::SymbolLiteral)
+              mode = case value.as(Crystal::SymbolLiteral).value
+                     when ":up", "up"     then "ties_away"
+                     when ":even", "even" then "ties_even"
+                     end
+              if mode
+                named.reject! { |na| na.name == "half" }
+                if node.args.empty?
+                  node.args = [Crystal::SymbolLiteral.new(mode).as(Crystal::ASTNode)]
+                else
+                  named << Crystal::NamedArgument.new(
+                    "mode", Crystal::SymbolLiteral.new(mode).as(Crystal::ASTNode))
+                end
+                applied = true
+              end
+            end
+          end
+        end
+        unless applied
+          if node.args.empty?
+            if node.named_args.nil? || node.named_args.try(&.empty?)
+              node.args = [Crystal::SymbolLiteral.new("ties_away").as(Crystal::ASTNode)]
+            end
+          else
+            (node.named_args ||= [] of Crystal::NamedArgument) <<
+              Crystal::NamedArgument.new(
+                "mode", Crystal::SymbolLiteral.new("ties_away").as(Crystal::ASTNode))
+          end
+        end
+      end
+
       if node.obj.nil? && (conversion = CONVERSIONS[node.name]?) &&
          node.args.size == 1 && node.block.nil?
         argument = node.args[0].transform(self).as(Crystal::ASTNode)
