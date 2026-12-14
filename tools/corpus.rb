@@ -718,6 +718,35 @@ if command == "run"
   exit 0
 end
 
+# Mirrored project mode: unlike `project` above (which concatenates files into
+# one amalgamated .cr for compilation), this runs `railcar --project` on each
+# gem's lib directory so every .rb becomes a .cr at the same relative path.
+if command == "projects"
+  selected.each do |gem|
+    dir = gem_dir(gem)
+    dir = fetch(gem) unless Dir.exist?(dir)
+    lib = File.join(dir, "lib")
+    unless Dir.exist?(lib)
+      warn "skip #{gem[:name]}: no lib directory in #{dir}"
+      next
+    end
+    out = File.join(ROOT, "build", "projects", gem[:name])
+    FileUtils.rm_rf(out)
+    FileUtils.mkdir_p(out)
+    stdout, stderr, status = Open3.capture3(RAILCAR, "--project", lib, out)
+    files = Dir.glob(File.join(out, "**", "*.cr")).size
+    unless status.success?
+      warn "railcar --project failed for #{gem[:name]}:"
+      warn stdout unless stdout.empty?
+      warn stderr unless stderr.empty?
+      exit 1
+    end
+    puts format("%-16s %3d files  %s", gem[:name], files,
+                out.sub("#{ROOT}/", ""))
+  end
+  exit 0
+end
+
 if %w[census all].include?(command)
   results = selected.map { |g| census(g, gem_dir(g)) }.compact
 

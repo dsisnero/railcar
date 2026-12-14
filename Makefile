@@ -65,6 +65,13 @@ census: $(BUILD_DIR)/railcar
 report: $(BUILD_DIR)/railcar
 	ruby tools/corpus.rb report
 
+# Transpile every example gem into a mirrored Crystal project tree with
+# `railcar --project` (one .cr per .rb, requires rewritten to relative paths)
+# under build/projects/<gem>/. Covers all gems in tools/corpus.rb: the four
+# driver gems plus the sequel, solid_cache, hexapdf and rouge census gems.
+projects: $(BUILD_DIR)/railcar
+	ruby tools/corpus.rb projects
+
 # Formatting and static checks.
 format:
 	crystal tool format src spec
@@ -76,4 +83,4 @@ clean:
 	rm -rf $(BUILD_DIR)
 	rm -rf temp/*
 
-.PHONY: all test conformance conformance-update corpus census report format lint clean
+.PHONY: all test conformance conformance-update corpus census report projects format lint clean
