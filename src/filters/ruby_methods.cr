@@ -72,13 +72,95 @@ module Railcar
     # as methods on the value. `Integer(data)` -> `data.to_i`.
     # Kernel#format is String#% in Crystal.
     def format_call(node : Crystal::Call) : Crystal::ASTNode?
-      return nil unless node.name == "format" && node.obj.nil? && node.args.size >= 2
+      return nil unless node.name == "format" && node.obj.nil? && node.args.size >= 1
       format_string = node.args[0].transform(self).as(Crystal::ASTNode)
-      values = Crystal::ArrayLiteral.new(
-        node.args[1..].map { |a| a.transform(self).as(Crystal::ASTNode) })
+      inspected = Set(Int32).new
+      if (literal = format_string).is_a?(Crystal::StringLiteral)
+        source = literal.as(Crystal::StringLiteral).value
+        if (rewritten = percent_p_to_inspect(source))
+          source, inspected = rewritten
+          format_string = Crystal::StringLiteral.new(source).at(literal.location)
+        end
+      end
+
+      values = if node.args.size > 1
+                 args = node.args[1..].map_with_index do |a, index|
+                   converted = a.transform(self).as(Crystal::ASTNode)
+                   if inspected.includes?(index)
+                     Crystal::Call.new(converted, "inspect").as(Crystal::ASTNode)
+                   else
+                     converted
+                   end
+                 end
+                 Crystal::ArrayLiteral.new(args)
+               elsif (literal = format_string).is_a?(Crystal::StringLiteral) &&
+                     !literal.as(Crystal::StringLiteral).value.includes?('%')
+                 # No conversion specifiers: the format string is just a string.
+                 return format_string
+               else
+                 # A lone format string may still contain %% or a lone %%;
+                 # Crystal's `%` needs a value list, so supply an empty one.
+                 Crystal::ArrayLiteral.new([] of Crystal::ASTNode,
+                   of: Crystal::Path.new("Nil"))
+               end
       rewritten = Crystal::Call.new(format_string, "%", [values.as(Crystal::ASTNode)])
       rewritten.location = node.location
       rewritten
+    end
+
+    # Ruby's %p formats the argument with #inspect; Crystal's formatter has no
+    # %p. In a literal format string, rewrite each %p to %s and record the
+    # argument position so the argument is wrapped in `.inspect`. Returns nil
+    # when there is no %p to rewrite. A non-literal format string cannot be
+    # inspected this way and is left to Crystal's formatter (which will raise).
+    private def percent_p_to_inspect(format : String) : {String, Set(Int32)}?
+      chars = format.chars
+      output = [] of Char
+      inspected = Set(Int32).new
+      argument = 0
+      i = 0
+      while i < chars.size
+        char = chars[i]
+        unless char == '%'
+          output << char
+          i += 1
+          next
+        end
+        break if i + 1 >= chars.size
+        if chars[i + 1] == '%'
+          output << '%' << '%'
+          i += 2
+          next
+        end
+
+        start = i
+        i += 1
+        while i < chars.size && "#0-+ ".includes?(chars[i])
+          i += 1
+        end
+        while i < chars.size && chars[i].ascii_number?
+          i += 1
+        end
+        if i < chars.size && chars[i] == '.'
+          i += 1
+          while i < chars.size && chars[i].ascii_number?
+            i += 1
+          end
+        end
+        break if i >= chars.size
+
+        conversion = chars[i]
+        start.upto(i) { |index| output << chars[index] }
+        if conversion == 'p'
+          output.pop
+          output << 's'
+          inspected << argument
+        end
+        argument += 1
+        i += 1
+      end
+      return nil if inspected.empty?
+      {output.join, inspected}
     end
 
     CONVERSIONS = {
