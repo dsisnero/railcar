@@ -632,6 +632,11 @@ module Prism
     end
   end
 
+  class BlockParametersNode < Node
+    property parameters : Node? = nil
+    property locals : Array(String) = [] of String
+  end
+
   class ParametersNode < Node
     property requireds : Array(Node) = [] of Node
     property optionals : Array(Node) = [] of Node

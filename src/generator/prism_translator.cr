@@ -23,6 +23,7 @@ module Railcar
     # would otherwise recurse until the stack gives out. Class-level because
     # each nested translation constructs a new translator.
     @@eval_depth : Int32 = 0
+    @@block_temp : Int32 = 0
     MAX_EVAL_DEPTH = 3
 
     @source : String
@@ -154,9 +155,10 @@ module Railcar
 
       # --- Blocks ---
       when Prism::BlockNode
-        params = translate_block_params(node)
+        args, prelude = build_block_parameters(node.parameters)
         body = node.body ? translate(node.body.not_nil!) : Crystal::Nop.new
-        locate(Crystal::Block.new(args: params, body: body), node)
+        body = Crystal::Expressions.new(prelude + [body.as(Crystal::ASTNode)]) unless prelude.empty?
+        locate(Crystal::Block.new(args: args, body: body), node)
 
       # --- Lambdas ---
       when Prism::LambdaNode
@@ -909,7 +911,15 @@ module Railcar
 
       values = case value = node.value
                when Prism::ArrayNode
-                 value.elements.map { |e| translate(e) }
+                 # `a, b = *list` arrives as an array holding one splat:
+                 # the splatted value is destructured, not wrapped again.
+                 elements = value.elements
+                 if elements.size == 1 && elements[0].is_a?(Prism::SplatNode)
+                   splat = elements[0].as(Prism::SplatNode)
+                   [splat.expression ? translate(splat.expression.not_nil!) : Crystal::NilLiteral.new]
+                 else
+                   elements.map { |e| translate(e) }
+                 end
                when Prism::SplatNode
                  # `a, b = *list` splats the value into the assignment; in
                  # Crystal it is plain destructuring of that one value.
@@ -1116,8 +1126,47 @@ module Railcar
       end
     end
 
-    private def translate_block_params(node : Prism::BlockNode) : Array(Crystal::Var)
-      node.locals.map { |name| Crystal::Var.new(name) }
+    # Block parameters, with Ruby's destructuring lowered.
+    #
+    # `|acc, (k, v)|` cannot be reconstructed from Crystal's AST: a destructured
+    # block parameter is a Var with an empty name. So the pair gets a real name
+    # and the body destructures it:
+    #
+    #   |acc, (k, v)|  ->  |acc, __pair1|
+    #                      k = __pair1[0]; v = __pair1[1]
+    private def build_block_parameters(parameters : Prism::Node?)
+      args = [] of Crystal::Var
+      prelude = [] of Crystal::ASTNode
+      return {args, prelude} unless parameters.is_a?(Prism::BlockParametersNode)
+
+      inner = parameters.as(Prism::BlockParametersNode).parameters
+      return {args, prelude} unless inner.is_a?(Prism::ParametersNode)
+
+      params = inner.as(Prism::ParametersNode)
+      params.requireds.each { |p| add_block_parameter(p, args, prelude) }
+      params.optionals.each { |p| add_block_parameter(p, args, prelude) }
+      params.posts.each { |p| add_block_parameter(p, args, prelude) }
+      {args, prelude}
+    end
+
+    private def add_block_parameter(node : Prism::Node, args : Array(Crystal::Var),
+                                    prelude : Array(Crystal::ASTNode)) : Nil
+      case node
+      when Prism::RequiredParameterNode
+        args << Crystal::Var.new(node.name)
+      when Prism::MultiTargetNode
+        @@block_temp += 1
+        temp = Crystal::Var.new("__pair#{@@block_temp}")
+        args << temp
+        node.as(Prism::MultiTargetNode).lefts.each_with_index do |left, index|
+          next unless left.is_a?(Prism::RequiredParameterNode)
+          element = Crystal::Call.new(temp.clone, "[]", [
+            Crystal::NumberLiteral.new(index.to_s).as(Crystal::ASTNode),
+          ])
+          prelude << Crystal::Assign.new(
+            Crystal::Var.new(left.as(Prism::RequiredParameterNode).name), element).as(Crystal::ASTNode)
+        end
+      end
     end
   end
 end

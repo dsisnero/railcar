@@ -38,6 +38,8 @@ module Railcar
       "attr_writer"   => "setter",
       # `fail` is Ruby's alias for `raise`.
       "fail"        => "raise",
+      # Crystal spells Enumerable#inject as reduce.
+      "inject"      => "reduce",
       "length"      => "size",
       "include?"    => "includes?",
       "start_with?" => "starts_with?",

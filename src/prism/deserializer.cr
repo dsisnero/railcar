@@ -329,6 +329,13 @@ module Prism
         skip_location
         node.value = read_node
         node
+      when 16 # BlockParametersNode: node?, node[], location?, location?
+        node = BlockParametersNode.new
+        node.parameters = read_optional_node
+        node.locals = read_constant_array
+        skip_optional_location
+        skip_optional_location
+        node
       when 22 # CallTargetNode: node, location, constant, location
         node = CallTargetNode.new
         node.receiver = read_node
