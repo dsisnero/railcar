@@ -37,6 +37,7 @@ require "../filters/strong_params"
 require "../filters/redirect_to_response"
 require "../filters/string_append"
 require "../filters/require_guard"
+require "../filters/class_ivars"
 
 # Filter registry. Only filters that can be constructed without configuration
 # are registered here — filters that need controller/model names, view helper
@@ -57,6 +58,7 @@ FILTERS = {
   "StrongParams"       => -> { Railcar::StrongParams.new.as(Crystal::Transformer) },
   "StringAppend"       => -> { Railcar::StringAppend.new.as(Crystal::Transformer) },
   "RequireGuard"       => -> { Railcar::RequireGuard.new.as(Crystal::Transformer) },
+  "ClassIvars"         => -> { Railcar::ClassIvars.new.as(Crystal::Transformer) },
 } of String => Proc(Crystal::Transformer)
 
 module RailcarAst

@@ -19,6 +19,7 @@ require "./filters/recursive_lambdas"
 require "./filters/top_level_includes"
 require "./filters/forwardable"
 require "./filters/module_functions"
+require "./filters/class_ivars"
 require "./filters/keyword_arguments"
 require "./filters/argument_casts"
 require "./filters/attribute_types"
@@ -110,6 +111,7 @@ def transpile(source : String, path : String, observations_path : String?,
   ast = ast.transform(Railcar::KeywordArguments.new)
   ast = ast.transform(Railcar::Forwardable.new)
   ast = ast.transform(Railcar::ModuleFunctions.new)
+  ast = ast.transform(Railcar::ClassIvars.new)
   ast = ast.transform(Railcar::TopLevelIncludes.new)
   ast = ast.transform(Railcar::RecursiveLambdas.new)
   ast = ast.transform(Railcar::MethodMissing.new)

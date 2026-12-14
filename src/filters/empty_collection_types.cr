@@ -197,7 +197,7 @@ module Railcar
       key = case target
             when Crystal::Var
               {@scope, target.name}
-            when Crystal::InstanceVar
+            when Crystal::InstanceVar, Crystal::ClassVar
               {0_u64, target.name}
             else
               return
@@ -224,7 +224,7 @@ module Railcar
       case target
       when Crystal::Var
         @pending << Pending.new(literal: value, scope: @scope, name: target.name)
-      when Crystal::InstanceVar
+      when Crystal::InstanceVar, Crystal::ClassVar
         @pending << Pending.new(literal: value, scope: 0_u64, name: target.name)
       end
     end
@@ -243,8 +243,8 @@ module Railcar
 
     private def record_append(obj : Crystal::ASTNode, value : Crystal::ASTNode) : Nil
       key = case obj
-            when Crystal::Var         then {@scope, obj.name}
-            when Crystal::InstanceVar then {0_u64, obj.name}
+            when Crystal::Var                            then {@scope, obj.name}
+            when Crystal::InstanceVar, Crystal::ClassVar then {0_u64, obj.name}
             else
               return
             end
@@ -311,7 +311,7 @@ module Railcar
         node.names.last
       when Crystal::Var
         @evidence[{@scope, node.name}]?
-      when Crystal::InstanceVar
+      when Crystal::InstanceVar, Crystal::ClassVar
         @evidence[{0_u64, node.name}]?
       when Crystal::Call
         infer_call(node)
