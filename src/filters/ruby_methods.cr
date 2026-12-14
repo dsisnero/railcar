@@ -209,6 +209,14 @@ module Railcar
       # Range#cover? is Range#includes?.
       node.name = "includes?" if node.name == "cover?"
 
+      # Ruby's sum defaults its accumulator to 0. Crystal's zero-argument sum
+      # on an empty splat array (Array(NoReturn)) yields an empty array rather
+      # than 0; passing the 0 initial matches Ruby for numeric collections.
+      if node.name == "sum" && node.obj && node.args.empty? &&
+         node.named_args.nil? && node.block.nil?
+        node.args = [Crystal::NumberLiteral.new("0").as(Crystal::ASTNode)]
+      end
+
       # Ruby's String#slice(i, n) is Crystal's str[i, n].
       if node.name == "slice" && node.args.size == 2 && node.obj
         node.name = "[]"

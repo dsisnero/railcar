@@ -38,6 +38,15 @@ describe Railcar::RubyMethods do
     result.should_not contain "half:"
   end
 
+  it "passes an explicit zero start to sum" do
+    ruby_methods("values.sum").should contain "values.sum(0)"
+  end
+
+  it "leaves sum with a block alone" do
+    result = ruby_methods("values.sum { |x| x }")
+    result.should_not contain "sum(0)"
+  end
+
   it "ignores an escaped %% before a literal p" do
     result = ruby_methods(%(format("%%p")))
     result.should contain "%%p"
