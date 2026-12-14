@@ -122,6 +122,14 @@ module Railcar
       end
 
       if hash = node.as_h?
+        # Type sources other than runtime observation (RBS, Sorbet/Tapioca
+        # RBIs, YARD) already know the Crystal spelling of the type. Accept it
+        # directly and record the class names it mentions so Railcar::Any can
+        # cover them.
+        if raw = hash["crystal"]?.try(&.as_s?)
+          register_classes(raw)
+          return raw
+        end
         case hash["class"]?.try(&.as_s?)
         when "Hash"
           keys = hash["keys"]?.try(&.as_a?) || ([] of JSON::Any)
@@ -183,6 +191,24 @@ module Railcar
       others.each { |o| crystal_type(o).try { |t| parts << t } }
 
       union(parts)
+    end
+
+    # Crystal names that do not need to appear in the Any union.
+    BUILTIN_TYPES = %w[String Symbol Int32 Int64 Int128 UInt8 UInt16 UInt32 UInt64
+      Float32 Float64 Bool Nil Char Array Hash Tuple Set Range Regex Class Module
+      Object Reference Value Proc Slice StaticArray Bytes Exception Bool
+      Railcar Any NoReturn].to_set
+
+    # Extract class names from a Crystal type expression authored by a type
+    # tool, so an erased Any union still includes them.
+    private def register_classes(type : String) : Nil
+      type.scan(/[A-Z][A-Za-z0-9_]*(?:::[A-Z][A-Za-z0-9_]*)*/).each do |match|
+        name = match.to_s
+        next if BUILTIN_TYPES.includes?(name)
+        next if name.starts_with?("Railcar::")
+        next if name.size == 1 # generic type variable, not a class
+        @observed_classes << name
+      end
     end
 
     private def union(types : Array(String)) : String?

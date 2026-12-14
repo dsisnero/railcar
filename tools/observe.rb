@@ -25,6 +25,10 @@
 # it hands you the callee's parameter names plus a binding holding the values.
 # This is the same approach MonkeyType takes for Python.
 #
+# Static type sources that already exist in a project (RBS, inline RBS
+# comments, Sorbet signatures, Tapioca RBIs/YARD) can be collected into the
+# same observations/annotations JSON shapes with tools/type_hints.rb.
+#
 # Caveats worth stating plainly:
 #   - Only observed call sites are covered. An untested branch yields no type.
 #   - Observations are whatever the driver exercised, not the full domain.

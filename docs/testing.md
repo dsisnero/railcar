@@ -64,6 +64,22 @@ unhandled node *and* for every unmodelled descendant it falls back over, so
 fixing a parent removes several children. When two markers always appear
 together, the outer one is the real gap.
 
+## Type hints from RBS, Sorbet and Tapioca
+
+If a project already carries types, collect them into Railcar's annotation
+inputs with `tools/type_hints.rb`:
+
+```bash
+ruby tools/type_hints.rb --root path/to/repo \
+  --observations build/hints/obs.json --annotations build/hints/ann.json
+build/railcar --emit lib/thing.rb \
+  --observations build/hints/obs.json --annotations build/hints/ann.json
+```
+
+It reads inline RBS comments (`#:` / `# @rbs`), `.rbs` files, Sorbet `sig`
+blocks and Tapioca-generated RBIs with their YARD `@param` / `@return`
+comments. Full detail and limits: [`type-hints.md`](type-hints.md).
+
 ## Choosing what to test
 
 Corpus diversity matters more than corpus size. A modern Rails engine
