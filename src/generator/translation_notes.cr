@@ -86,6 +86,7 @@ module Railcar
       "YieldNode"                 => "yield is not lowered yet; emitted as a call to the block parameter",
       # Not a Prism construct: emitted by a lowering pass rather than the
       # translator, so it carries the synthetic code T000.
+      "AttributeRead"             => "a bare reader call inside its own class was rewritten to the instance variable, because Crystal cannot infer the variable's type when the assignment reads it back through its own getter. not_nil! matches Ruby's nil-before-assignment semantics; review if the reader could legitimately be overridden",
       "AttributeType"             => "translated to Crystal's property/getter/setter, which declare the instance variable without a type. Crystal must infer that type from an assignment; if the class only assigns it through the setter, add an annotation (e.g. `@name : String?`). Legal but worth reviewing",
       "NilStripped"               => "the instance variable is not assigned in #initialize, so Crystal infers it nilable; not_nil! was inserted because Ruby raises NoMethodError on the nil path anyway. Review if it can legitimately be nil here -- idiomatic Crystal would assign it in #initialize instead",
       "ArgumentCast"              => "argument cast to the type the callee declares, because the inferred type was a wider union; Ruby resolves this at runtime, Crystal will raise if the branch is ever taken",

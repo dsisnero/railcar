@@ -4,6 +4,7 @@ require "./generator/source_parser"
 require "./generator/prism_translator"
 require "./filters/ruby_methods"
 require "./filters/index_access"
+require "./filters/attribute_reads"
 require "./filters/recursive_lambdas"
 require "./filters/top_level_includes"
 require "./filters/forwardable"
@@ -94,6 +95,7 @@ if idx = ARGV.index("--emit")
     # Crystal-target Ruby compatibility renames (e.g. .length -> .size).
     ast = ast.transform(Railcar::RubyMethods.new)
     ast = ast.transform(Railcar::IndexAccess.new)
+    ast = ast.transform(Railcar::AttributeReads.new)
     # Observed parameter types, before literal inference so the annotations can
     # feed it. Then Ruby's untyped collections get their element type.
     observed_returns = {} of String => String

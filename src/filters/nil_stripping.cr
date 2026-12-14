@@ -42,7 +42,12 @@ module Railcar
       end
 
       unconditional = initializer ? top_level_assignments(initializer.body) : Set(String).new
-      nullable = assigned - unconditional
+
+      # An assignment whose value reads the same variable is circular, even
+      # when it is unconditional: `@value = options.fetch(:value, @value)` has
+      # no type Crystal can start from. Those need the nil default too.
+      circular = initializer ? circular_assignments(initializer.body) : Set(String).new
+      nullable = assigned - (unconditional - circular)
 
       if (init = initializer) && !nullable.empty?
         defaults = nullable.to_a.map do |name|
@@ -80,6 +85,47 @@ module Railcar
       end
 
       names
+    end
+
+    # Ivars assigned from a value that reads the same ivar.
+    private def circular_assignments(node : Crystal::ASTNode?) : Set(String)
+      names = Set(String).new
+      statements = node.is_a?(Crystal::Expressions) ?
+        node.as(Crystal::Expressions).expressions : [node].compact
+
+      statements.each do |statement|
+        next unless statement.is_a?(Crystal::Assign)
+        assign = statement.as(Crystal::Assign)
+        target = assign.target
+        next unless target.is_a?(Crystal::InstanceVar)
+        name = target.as(Crystal::InstanceVar).name
+        names << name if reads_ivar?(assign.value, name)
+      end
+
+      names
+    end
+
+    private def reads_ivar?(node : Crystal::ASTNode?, name : String) : Bool
+      return false unless node
+      case node
+      when Crystal::InstanceVar
+        node.as(Crystal::InstanceVar).name == name
+      when Crystal::Call
+        call = node.as(Crystal::Call)
+        reads_ivar?(call.obj, name) ||
+          call.args.any? { |a| reads_ivar?(a, name) } ||
+          reads_ivar?(call.block.try(&.body), name)
+      when Crystal::Expressions
+        node.as(Crystal::Expressions).expressions.any? { |e| reads_ivar?(e, name) }
+      when Crystal::HashLiteral
+        node.as(Crystal::HashLiteral).entries.any? { |e| reads_ivar?(e.key, name) || reads_ivar?(e.value, name) }
+      when Crystal::ArrayLiteral
+        node.as(Crystal::ArrayLiteral).elements.any? { |e| reads_ivar?(e, name) }
+      when Crystal::StringInterpolation
+        node.as(Crystal::StringInterpolation).expressions.any? { |e| reads_ivar?(e, name) }
+      else
+        false
+      end
     end
 
     # Every instance variable assigned anywhere in a method.
