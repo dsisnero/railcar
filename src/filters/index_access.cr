@@ -21,6 +21,20 @@ require "compiler/crystal/syntax"
 
 module Railcar
   class IndexAccess < Crystal::Transformer
+    @proc_vars = Set(String).new
+    @scanned = false
+
+    def transform(node : Crystal::Expressions) : Crystal::ASTNode
+      unless @scanned
+        @scanned = true
+        finder = ProcVarFinder.new
+        node.accept(finder)
+        @proc_vars = finder.proc_vars
+      end
+      node.expressions = node.expressions.map { |e| e.transform(self).as(Crystal::ASTNode) }
+      node
+    end
+
     # An assignment target is not a read. `h[k] ||= v` must keep `[]`, or the
     # result is `h[k]? ||= v`, which does not parse.
     def transform(node : Crystal::OpAssign) : Crystal::ASTNode
@@ -42,12 +56,42 @@ module Railcar
         # every destructured value nilable.
         destructured = obj.is_a?(Crystal::Var) &&
                        obj.as(Crystal::Var).name.starts_with?("__pair")
-        unless obj.is_a?(Crystal::Path) || destructured
+        proc_receiver = obj.is_a?(Crystal::Var) &&
+                        @proc_vars.includes?(obj.as(Crystal::Var).name)
+        unless obj.is_a?(Crystal::Path) || destructured || proc_receiver
           node.name = "[]?" if node.name == "[]" && node.args.size == 1
         end
       end
 
       node
+    end
+
+    # Finds variables that only ever hold a ProcLiteral (`double = ->(x){...}`).
+    # Proc#[] is a call, not a nil-returning lookup, so those receivers keep
+    # `[]` instead of becoming `[]?`.
+    private class ProcVarFinder < Crystal::Visitor
+      @proc_counts = Hash(String, Int32).new(0)
+      @other_counts = Hash(String, Int32).new(0)
+
+      def visit(node : Crystal::ASTNode)
+        true
+      end
+
+      def visit(node : Crystal::Assign)
+        if (target = node.target).is_a?(Crystal::Var)
+          name = target.as(Crystal::Var).name
+          if node.value.is_a?(Crystal::ProcLiteral)
+            @proc_counts[name] += 1
+          else
+            @other_counts[name] += 1
+          end
+        end
+        true
+      end
+
+      def proc_vars : Set(String)
+        @proc_counts.keys.select { |name| @other_counts[name] == 0 }.to_set
+      end
     end
   end
 end
