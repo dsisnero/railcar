@@ -62,17 +62,17 @@ module Railcar
       @keyword_defs.includes?(name)
     end
 
-    # A definition accepts keyword parameters when it has the anonymous splat
-    # separator the translator inserts ahead of them, or when it declares a
-    # double splat.
+    # A definition accepts keyword parameters when it has a splat separator with
+    # parameters after it (Crystal makes those named), or when it declares a
+    # double splat. The separator is emitted with an empty name; a real Ruby
+    # `*rest` carries a name, and in Crystal the parameters after it are named
+    # just the same, so the name is not part of the test.
     private def scan(node : Crystal::ASTNode?) : Nil
       return unless node
 
       case node
       when Crystal::Def
-        if (index = node.splat_index) &&
-           (index + 1) < node.args.size &&
-           node.args[index].name.empty?
+        if (index = node.splat_index) && (index + 1) < node.args.size
           @keyword_defs << node.name
           @initialize_keywords = true if node.name == "initialize"
         end

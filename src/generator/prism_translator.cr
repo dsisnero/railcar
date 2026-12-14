@@ -1227,7 +1227,13 @@ module Railcar
 
         if rest = parameters.rest
           splat_index = args.size
-          args << Crystal::Arg.new(parameter_name(rest))
+          # Ruby's anonymous `*` accepts any positional arguments and discards
+          # them (`def m(*)`); Crystal's bare `*` is the keyword separator and
+          # accepts *none*, so the two are not the same thing. An unnamed splat
+          # therefore needs a name to keep the arity, and one that cannot
+          # collide with a body local that means something.
+          name = parameter_name(rest)
+          args << Crystal::Arg.new(name.empty? ? "_rest" : name)
         end
 
         parameters.posts.each { |p| args << Crystal::Arg.new(parameter_name(p)) }
@@ -1254,7 +1260,10 @@ module Railcar
         end
 
         if kr = parameters.keyword_rest
-          double_splat = Crystal::Arg.new(parameter_name(kr))
+          # Same reason as the anonymous positional splat: `def m(**)` has no
+          # valid Crystal spelling, but `**opts` accepts and ignores them.
+          name = parameter_name(kr)
+          double_splat = Crystal::Arg.new(name.empty? ? "_keywords" : name)
         end
 
         # Ruby's &blk is optional and Crystal's declared block argument is

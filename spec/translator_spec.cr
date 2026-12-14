@@ -133,6 +133,20 @@ describe Railcar::PrismTranslator do
       result = translate("def foo\nend")
       result.should contain "def foo"
     end
+
+    # Ruby's anonymous splat accepts any positional arguments; Crystal's bare
+    # `*` is the keyword separator and accepts none, so it needs a name.
+    it "names an anonymous rest parameter" do
+      translate("def foo(*)\n  1\nend").should contain "def foo(*_rest)"
+    end
+
+    it "names an anonymous keyword rest parameter" do
+      translate("def foo(**)\n  1\nend").should contain "def foo(**_keywords)"
+    end
+
+    it "keeps a bare splat as the keyword separator" do
+      translate("def foo(x: 1)\n  x\nend").should contain "def foo(*, x"
+    end
   end
 
   describe "control flow" do
