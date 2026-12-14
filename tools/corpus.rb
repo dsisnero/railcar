@@ -183,7 +183,7 @@ def constant_path_name(node)
   end
 end
 
-def scan_constants(node, scope, file, definitions, references)
+def scan_constants(node, scope, file, definitions, class_defs, references)
   return unless node
 
   case node
@@ -196,13 +196,16 @@ def scan_constants(node, scope, file, definitions, references)
              (scope.empty? ? path : "#{scope.join("::")}::#{path}")
            end
     definitions << full
-    if node.is_a?(Prism::ClassNode) && (superclass = node.superclass)
-      if name = constant_path_name(superclass)
-        references << [name, scope.dup]
+    if node.is_a?(Prism::ClassNode)
+      class_defs << [full, !node.superclass.nil?]
+      if superclass = node.superclass
+        if name = constant_path_name(superclass)
+          references << [name, scope.dup]
+        end
       end
     end
     if body = node.body
-      scan_constants(body, full.split("::"), file, definitions, references)
+      scan_constants(body, full.split("::"), file, definitions, class_defs, references)
     end
     return
   when Prism::CallNode
@@ -216,8 +219,41 @@ def scan_constants(node, scope, file, definitions, references)
   end
 
   node.compact_child_nodes.each do |child|
-    scan_constants(child, scope, file, definitions, references)
+    scan_constants(child, scope, file, definitions, class_defs, references)
   end
+end
+
+def constant_kinds(source, scope, kinds, file)
+  stack = [[source, scope]]
+  until stack.empty?
+    node, current_scope = stack.pop
+    next unless node
+    case node
+    when Prism::ModuleNode, Prism::ClassNode
+      path = constant_path_name(node.constant_path)
+      next unless path
+      full = if path.start_with?("::")
+               path[2..]
+             else
+               (current_scope.empty? ? path : "#{current_scope.join("::")}::#{path}")
+             end
+      kinds[full] = node.is_a?(Prism::ModuleNode) ? :module : :class
+      if body = node.body
+        stack << [body, full.split("::")]
+      end
+    else
+      node.compact_child_nodes.each { |child| stack << [child, current_scope] }
+    end
+  end
+  kinds
+end
+
+def types_in(dir)
+  kinds = {}
+  Dir.glob(File.join(dir, "lib", "**", "*.rb")).sort.each do |file|
+    constant_kinds(Prism.parse(File.read(file)).value, [], kinds, file)
+  end
+  kinds
 end
 
 def resolve_constant(name, scope, definitions)
@@ -254,14 +290,36 @@ def project(gem, dir, annotations: nil, shims: nil, drop_requires: [], driver: n
   # the nesting, and kramdown has both a Kramdown module and a
   # Kramdown::Parser::Kramdown class.
   definitions = Hash.new { |h, k| h[k] = [] }
+  class_defs = Hash.new { |h, k| h[k] = [] }
   references = Hash.new { |h, k| h[k] = [] }
   rel.each do |r|
     text = File.read(File.join(lib, r))
     file_defs = []
+    file_class_defs = []
     file_refs = []
-    scan_constants(Prism.parse(text).value, [], r, file_defs, file_refs)
+    scan_constants(Prism.parse(text).value, [], r, file_defs, file_class_defs, file_refs)
     file_defs.each { |name| definitions[name] << r }
+    file_class_defs.each { |name, has_superclass| class_defs[name] << [r, has_superclass] }
     references[r] = file_refs
+  end
+
+  # A class reopened across files must have its defining file (the one with
+  # the superclass) first in Crystal; reopening a class before its superclass
+  # is known is an error. Ruby does not care because `require` inside a class
+  # body runs after the class has been opened, so the defining file's require
+  # edge to a reopening file points the wrong way for Crystal -- drop that
+  # require edge in favour of the class order.
+  class_edges = Hash.new { |h, k| h[k] = [] }
+  reopened = Hash.new { |h, k| h[k] = [] }
+  class_defs.each do |name, entries|
+    files = entries.map(&:first).uniq
+    next if files.size < 2
+    primary = entries.find { |_, has_super| has_super }&.first || files.first
+    files.each do |f|
+      next if f == primary
+      class_edges[f] << primary
+      reopened[primary] << f
+    end
   end
 
   deps = {}
@@ -269,6 +327,8 @@ def project(gem, dir, annotations: nil, shims: nil, drop_requires: [], driver: n
     text = File.read(File.join(lib, r))
     requires = text.scan(/^\s*require\s+["']([^"']+)["']/).flatten
     edges = requires.filter_map { |t| by_key[t.downcase.delete("_")] }
+    edges.reject! { |owner| reopened[r].include?(owner) }
+    edges.concat(class_edges[r])
     references[r].each do |name, scope|
       owner = resolve_constant(name, scope, definitions)
       edges << owner if owner && owner != r
@@ -437,7 +497,9 @@ def parse_missing_api(log)
   return [] if log.nil?
   missing = []
   log.scan(/can't find file '([^']+)'/) { |m| missing << [:require_file, m[0], nil] }
-  log.scan(/undefined constant ([A-Z]\w*(?:::[A-Z]\w*)*)/) { |m| missing << [:constant, m[0], nil] }
+  # Crystal prints a global path with its leading :: (`undefined constant
+  # ::Rouge::Formatter`); the stub is keyed without it.
+  log.scan(/undefined constant (?:::)?([A-Z]\w*(?:::[A-Z]\w*)*)/) { |m| missing << [:constant, m[0], nil] }
   log.scan(/undefined method '([^']+)' for ([A-Z]\w*(?:::[A-Z]\w*)*)/) { |m| missing << [:method, m[1], m[0]] }
   missing.uniq
 end
@@ -447,7 +509,7 @@ end
 BUILTIN_STRUCTS = %w[Nil Bool Int8 Int16 Int32 Int64 UInt8 UInt16 UInt32 UInt64
                     Float32 Float64 Char].freeze
 
-def stub_source(missing)
+def stub_source(missing, kinds = {})
   lines = []
   missing.each do |(kind, name, method)|
     if kind == :require_file
@@ -463,8 +525,11 @@ def stub_source(missing)
     elsif kind == :constant
       # A plain class works as a namespace and as a receiver for class methods.
       parts = name.split("::")
+      prefix = []
       parts[0...-1].each_with_index do |part, index|
-        lines << "#{"  " * index}module #{part}"
+        prefix << part
+        keyword = kinds[prefix.join("::")] == :module ? "module" : "class"
+        lines << "#{"  " * index}#{keyword} #{part}"
       end
       lines << "#{"  " * (parts.size - 1)}class #{parts.last}"
       lines << "#{"  " * (parts.size - 1)}end"
@@ -472,7 +537,14 @@ def stub_source(missing)
     else
       next unless method
       owner = name
-      lines << (BUILTIN_STRUCTS.include?(owner) ? "struct #{owner}" : "class #{owner}")
+      keyword = if kinds[owner] == :module
+                  "module"
+                elsif BUILTIN_STRUCTS.include?(owner)
+                  "struct"
+                else
+                  "class"
+                end
+      lines << "#{keyword} #{owner}"
       # Crystal setters take exactly one parameter, so a stubbed `x=` cannot be
       # a splat.
       if method.end_with?("=")
@@ -481,6 +553,11 @@ def stub_source(missing)
         lines << "  end"
       else
         lines << "  def self.#{method}(*args, **opts) : Railcar::Any"
+        lines << "    raise NotImplementedError.new(\"railcar shim: #{owner}.#{method}\")"
+        lines << "  end"
+        # Ruby methods may be called either way; a Crystal method with a block
+        # parameter insists on one, so a second overload accepts the block.
+        lines << "  def self.#{method}(*args, **opts, &block) : Railcar::Any"
         lines << "    raise NotImplementedError.new(\"railcar shim: #{owner}.#{method}\")"
         lines << "  end"
       end
@@ -494,10 +571,11 @@ def api_surface(gem, dir, annotations: nil, driver: nil)
   shims_path = File.join(ROOT, "build", "corpus", "#{gem[:name]}.shims.cr")
   surface = []
   dropped = []
+  kinds = types_in(dir)
   status = "gave up"
 
   15.times do |round|
-    File.write(shims_path, stub_source(surface))
+    File.write(shims_path, stub_source(surface, kinds))
     dropped += surface.select { |e| e[0] == :require_file }.map { |e| e[1] }
     r = project(gem, gem_dir(gem), annotations: annotations || ANNOTATIONS,
                 shims: shims_path, drop_requires: dropped, driver: driver)
@@ -556,6 +634,7 @@ def drive(gem, dir, driver: nil, rounds: 20)
   annotations = {}
   surface = []
   dropped = []
+  kinds = types_in(dir)
 
   log = nil
   error = nil
@@ -564,7 +643,7 @@ def drive(gem, dir, driver: nil, rounds: 20)
   rounds.times do |round|
     last_round = round
     File.write(annotations_path, JSON.pretty_generate(annotations))
-    File.write(shims_path, stub_source(surface))
+    File.write(shims_path, stub_source(surface, kinds))
     r = project(gem, dir, annotations: annotations_path, shims: shims_path,
                 drop_requires: dropped, driver: driver)
     log = r[:log]
