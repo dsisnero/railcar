@@ -62,6 +62,17 @@ module Railcar
       end
       CRYSTAL
 
+    # Ruby's Hash#sort returns an Array of [key, value] Arrays. Crystal's Hash
+    # has to_a (Tuples) and sort_by, but no sort; return Arrays so #inspect
+    # matches Ruby's [[:a, 1], [:b, 2]] rather than Crystal's tuple braces.
+    HASH_SORT = <<-CRYSTAL
+      class Hash(K, V)
+        def sort : Array(Array(K | V))
+          to_a.sort { |a, b| a[0] <=> b[0] }.map { |pair| [pair[0], pair[1]] of K | V }
+        end
+      end
+      CRYSTAL
+
     # Ruby's frozen? has no meaning in Crystal, where nothing is frozen.
     FROZEN = <<-CRYSTAL
       abstract struct Value
@@ -90,6 +101,7 @@ module Railcar
       "then"    => OBJECT_THEN,
       "fetch"   => HASH_FETCH,
       "frozen?" => FROZEN,
+      "sort"    => HASH_SORT,
     }
 
     def self.inject(source : String, ast : Crystal::ASTNode) : String

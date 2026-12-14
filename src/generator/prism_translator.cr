@@ -1607,7 +1607,14 @@ module Railcar
           # Same reason as the anonymous positional splat: `def m(**)` has no
           # valid Crystal spelling, but `**opts` accepts and ignores them.
           name = parameter_name(kr)
-          double_splat = Crystal::Arg.new(name.empty? ? "_keywords" : name)
+          keyword_name = name.empty? ? "_keywords" : name
+          double_splat = Crystal::Arg.new(keyword_name)
+          # Crystal collects keyword arguments into a NamedTuple; Ruby yields
+          # a Hash, so convert at the top of the body to keep Hash operations
+          # (sort, each_pair, mutation, ...) and inspect output Ruby-shaped.
+          prelude << Crystal::Assign.new(
+            Crystal::Var.new(keyword_name),
+            Crystal::Call.new(Crystal::Var.new(keyword_name), "to_h"))
         end
 
         # Ruby's &blk is optional and Crystal's declared block argument is

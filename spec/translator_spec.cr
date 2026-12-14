@@ -113,6 +113,14 @@ describe Railcar::PrismTranslator do
     end
   end
 
+  describe "keyword rest parameters" do
+    it "turns Crystal's NamedTuple into a Hash at the top of the body" do
+      result = translate("def options(**opts)\n  opts.sort\nend")
+      result.should contain "def options(**opts)"
+      result.should contain "opts = opts.to_h"
+    end
+  end
+
   describe "multiple assignment" do
     it "destructures a nested group through a temporary" do
       result = translate("(c, d), e = [1, 2], 3")
