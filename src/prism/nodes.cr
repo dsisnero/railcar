@@ -797,6 +797,10 @@ module Prism
     end
   end
 
+  class GlobalVariableReadNode < Node
+    property name : String = ""
+  end
+
   class RangeNode < Node
     property left : Node? = nil
     property right : Node? = nil

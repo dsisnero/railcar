@@ -98,6 +98,17 @@ describe Railcar::PrismTranslator do
     end
   end
 
+  describe "global variables" do
+    it "maps $stdout to Crystal's STDOUT constant" do
+      translate("$stdout.puts 1").should eq "STDOUT.puts(1)"
+    end
+
+    it "maps $stderr and $stdin" do
+      translate("$stderr.puts $stdin").should contain "STDERR.puts"
+      translate("$stderr.puts $stdin").should contain "STDIN"
+    end
+  end
+
   describe "runtime symbols" do
     it "folds to_sym on a string literal to a symbol" do
       translate(%("rouge".to_sym)).should eq ":rouge"

@@ -241,6 +241,10 @@ module Prism
         node
       when 51 # FalseNode: (no fields)
         FalseNode.new
+      when 62 # GlobalVariableReadNode: constant
+        node = GlobalVariableReadNode.new
+        node.name = read_constant
+        node
       when 65 # HashNode: location, node[], location
         node = HashNode.new
         skip_location # opening_loc

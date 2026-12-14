@@ -280,6 +280,23 @@ module Railcar
         locate(Crystal::Path.new(name), node)
       when Prism::ConstantPathNode
         locate(translate_constant_path(node), node)
+      when Prism::GlobalVariableReadNode
+        # The standard streams are globals in Ruby and constants in Crystal.
+        mapped = case node.name
+                 when "$stdout"             then "STDOUT"
+                 when "$stderr"             then "STDERR"
+                 when "$stdin"              then "STDIN"
+                 when "$0", "$PROGRAM_NAME" then "PROGRAM_NAME"
+                 else                            nil
+                 end
+        if mapped
+          locate(Crystal::Path.new(mapped), node)
+        else
+          note = record_note("GlobalVariableReadNode", node)
+          result = Crystal::Nop.new.as(Crystal::ASTNode)
+          Notes.tag(result, note)
+          result
+        end
         # --- Collections ---
       when Prism::ArrayNode
         locate(Crystal::ArrayLiteral.new(node.elements.map { |e| translate(e) }), node)
