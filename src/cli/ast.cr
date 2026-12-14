@@ -38,6 +38,7 @@ require "../filters/redirect_to_response"
 require "../filters/string_append"
 require "../filters/require_guard"
 require "../filters/class_ivars"
+require "../filters/proc_literals"
 
 # Filter registry. Only filters that can be constructed without configuration
 # are registered here — filters that need controller/model names, view helper
@@ -59,6 +60,7 @@ FILTERS = {
   "StringAppend"       => -> { Railcar::StringAppend.new.as(Crystal::Transformer) },
   "RequireGuard"       => -> { Railcar::RequireGuard.new.as(Crystal::Transformer) },
   "ClassIvars"         => -> { Railcar::ClassIvars.new.as(Crystal::Transformer) },
+  "ProcLiterals"       => -> { Railcar::ProcLiterals.new.as(Crystal::Transformer) },
 } of String => Proc(Crystal::Transformer)
 
 module RailcarAst

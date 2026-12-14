@@ -117,12 +117,25 @@ module Railcar
         end
       when Crystal::Call
         call = node
+        arithmetic = ARITHMETIC.includes?(call.name) || COMPARISON.includes?(call.name)
         if call.obj.is_a?(Crystal::Var) && call.obj.as(Crystal::Var).name == name
-          if ARITHMETIC.includes?(call.name) || COMPARISON.includes?(call.name)
+          if arithmetic
             argument = Types.infer(call.args.first?)
             hints << (argument || "Int32")
           elsif STRINGY.includes?(call.name)
             hints << "String"
+          end
+        end
+        # The parameter can also be an operand on the right: `a + b` says b is
+        # numeric too, from the other side's type when it is known.
+        if arithmetic
+          call.args.each do |arg|
+            next unless arg.is_a?(Crystal::Var) && arg.as(Crystal::Var).name == name
+            others = [] of Crystal::ASTNode
+            others << call.obj.not_nil! if call.obj
+            others.concat(call.args)
+            other = others.find { |o| !(o.is_a?(Crystal::Var) && o.as(Crystal::Var).name == name) }
+            hints << (Types.infer(other) || "Int32")
           end
         end
         # A parameter used as an index is an integer.
