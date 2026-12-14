@@ -25,11 +25,18 @@ module Railcar
   class KeywordArguments < Crystal::Transformer
     @keyword_defs = Set(String).new
     @initialize_keywords = false
+    @scanned = false
 
     def transform(node : Crystal::Expressions) : Crystal::ASTNode
-      @keyword_defs = Set(String).new
-      @initialize_keywords = false
-      scan(node)
+      # Scan the whole program once. Resetting per Expressions threw away every
+      # keyword definition as soon as a multi-statement method body was walked,
+      # so calls after any such def had their keywords folded into a Hash.
+      unless @scanned
+        @scanned = true
+        @keyword_defs = Set(String).new
+        @initialize_keywords = false
+        scan(node)
+      end
       # Recurse through the base implementation, which is what walks children
       # for every node type.
       node.expressions = node.expressions.map { |e| e.transform(self).as(Crystal::ASTNode) }

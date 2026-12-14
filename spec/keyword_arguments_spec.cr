@@ -25,6 +25,18 @@ describe Railcar::KeywordArguments do
     source.should contain "k(1, 2, x: 9)"
   end
 
+  # A multi-statement body is a nested Expressions; scanning used to reset there
+  # and forget every keyword definition in the file.
+  it "keeps keywords after a method with a multi-statement body" do
+    source = keywords("def k(x:)\n  y = x\n  y\nend\nk(x: 9)\n")
+    source.should contain "k(x: 9)"
+  end
+
+  it "keeps keywords for a double-splat method" do
+    source = keywords("def k(**opts)\n  opts\nend\nk(a: 1, b: 2)\n")
+    source.should contain "k(a: 1, b: 2)"
+  end
+
   it "folds named arguments for a method that takes an options hash" do
     source = keywords("def k(opts)\n  opts\nend\nk(x: 9)\n")
     source.should contain "{:x => 9}"
