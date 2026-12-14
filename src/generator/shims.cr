@@ -35,10 +35,75 @@ module Railcar
       end
       CRYSTAL
 
+    # Ruby's Object#then (alias of yield_self) yields the receiver and returns
+    # the block's value. Crystal has tap, which returns the receiver instead.
+    # Defined on both roots because primitives are structs, not Objects.
+    OBJECT_THEN = <<-CRYSTAL
+      abstract struct Value
+        def then(&)
+          yield self
+        end
+      end
+
+      class Object
+        def then(&)
+          yield self
+        end
+      end
+      CRYSTAL
+
+    # Ruby's Hash#fetch(key) raises when the key is missing; Crystal only has
+    # the two-argument form.
+    HASH_FETCH = <<-CRYSTAL
+      class Hash(K, V)
+        def fetch(key : K) : V
+          self[key]
+        end
+      end
+      CRYSTAL
+
+    # Ruby's frozen? has no meaning in Crystal, where nothing is frozen.
+    FROZEN = <<-CRYSTAL
+      abstract struct Value
+        def frozen?
+          false
+        end
+      end
+
+      class Object
+        def frozen?
+          false
+        end
+      end
+      CRYSTAL
+
+    # Ruby's Range#last is Crystal's #end.
+    RANGE_LAST = <<-CRYSTAL
+      struct Range(B, E)
+        def last
+          self.end
+        end
+      end
+      CRYSTAL
+
+    # Ruby's nil.to_a is an empty array.
+    NIL_TO_A = <<-CRYSTAL
+      struct Nil
+        def to_a
+          [] of Nil
+        end
+      end
+      CRYSTAL
+
     # Which shim each trigger implies. A trigger is a substring of the emitted
     # source; the shim is prepended when it appears.
     TRIGGERS = {
       ".pack(" => ARRAY_PACK,
+      ".then"  => OBJECT_THEN,
+      ".fetch(" => HASH_FETCH,
+      ".frozen?" => FROZEN,
+      "Range"   => RANGE_LAST,
+      ".to_a"   => NIL_TO_A,
     }
 
     def self.inject(source : String) : String

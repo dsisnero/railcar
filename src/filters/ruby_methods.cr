@@ -46,6 +46,12 @@ module Railcar
       "find_all"    => "select",
       "key?"        => "has_key?",
       "member?"     => "includes?",
+      "match?"      => "matches?",
+      # Ruby returns the first n / skips the first n; Crystal uses different
+      # names for the same operations.
+      "filter_map"  => "compact_map",
+      "take"        => "first",
+      "drop"        => "skip",
       # Compile-time introspection; Crystal has it under a different spelling.
       "respond_to?" => "responds_to?",
       # Crystal spells the current-directory magic constant in upper case.
@@ -58,6 +64,17 @@ module Railcar
 
     # Ruby's Kernel conversion functions are global calls; Crystal spells them
     # as methods on the value. `Integer(data)` -> `data.to_i`.
+    # Kernel#format is String#% in Crystal.
+    def format_call(node : Crystal::Call) : Crystal::ASTNode?
+      return nil unless node.name == "format" && node.obj.nil? && node.args.size >= 2
+      format_string = node.args[0].transform(self).as(Crystal::ASTNode)
+      values = Crystal::ArrayLiteral.new(
+        node.args[1..].map { |a| a.transform(self).as(Crystal::ASTNode) })
+      rewritten = Crystal::Call.new(format_string, "%", [values.as(Crystal::ASTNode)])
+      rewritten.location = node.location
+      rewritten
+    end
+
     CONVERSIONS = {
       "Integer" => "to_i",
       "Float"   => "to_f",
@@ -73,6 +90,10 @@ module Railcar
                             any? all? none? find detect flat_map each_slice]
 
     def transform(node : Crystal::Call) : Crystal::ASTNode
+      if formatted = format_call(node)
+        return formatted
+      end
+
       if node.obj.nil? && (conversion = CONVERSIONS[node.name]?) &&
          node.args.size == 1 && node.block.nil?
         argument = node.args[0].transform(self).as(Crystal::ASTNode)
