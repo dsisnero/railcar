@@ -45,8 +45,9 @@ module Railcar
           nullable << name unless nullable.includes?(name)
 
           # Declare first, assign second: that is what makes the self-reference
-          # legal. The proc body then reads it through `not_nil!`.
-          proc.def.body = rewrite_references(proc.def.body, [name])
+          # legal. The proc body then reads it through `not_nil!`. Earlier
+          # lambdas are Nilable too, and this one may call them.
+          proc.def.body = rewrite_references(proc.def.body, nullable)
           annotate_params(name, proc, call_sites[name]? || [] of Array(String?))
           statements << Crystal::Assign.new(Crystal::Var.new(name), Crystal::NilLiteral.new)
           statements << Crystal::Assign.new(Crystal::Var.new(name), proc)
@@ -151,61 +152,54 @@ module Railcar
 
     private def references?(node : Crystal::ASTNode?, name : String) : Bool
       return false unless node
-      return true if node.is_a?(Crystal::Var) && node.as(Crystal::Var).name == name
 
-      case node
-      when Crystal::ProcLiteral
-        references?(node.as(Crystal::ProcLiteral).def.body, name)
-      when Crystal::Expressions
-        node.as(Crystal::Expressions).expressions.any? { |e| references?(e, name) }
-      when Crystal::Call
-        call = node.as(Crystal::Call)
-        references?(call.obj, name) ||
-          call.args.any? { |a| references?(a, name) } ||
-          references?(call.block.try(&.body), name)
-      when Crystal::Assign
-        references?(node.as(Crystal::Assign).value, name)
-      when Crystal::If, Crystal::Unless
-        n = node
-        references?(n.cond, name) || references?(n.then, name) || references?(n.else, name)
-      when Crystal::Block
-        references?(node.as(Crystal::Block).body, name)
-      else
-        false
+      finder = VarFinder.new(name)
+      node.accept(finder)
+      finder.found?
+    end
+
+    # The reference can be anywhere -- inside `&&`, inside a nested block,
+    # under a case -- so the search walks the whole AST rather than listing
+    # node types and quietly missing the one that matters. Kramdown's
+    # `only_phrasing_content` hid inside `(a || b) && rec.call(cc)`, which an
+    # AndNode the hand-written walker did not know about made invisible.
+    private class VarFinder < Crystal::Visitor
+      getter? found = false
+
+      def initialize(@name : String)
+      end
+
+      def visit(node : Crystal::ASTNode)
+        true
+      end
+
+      def visit(node : Crystal::Var)
+        @found = true if node.name == @name
+        true
       end
     end
 
-    # Replace every read of a now-Nilable variable with `.not_nil!`.
+    # Replace every read of a now-Nilable variable with `.not_nil!`. A
+    # Transformer walks every node type, which the old hand-written walker did
+    # not: it silently skipped `&&`/`||`, so a call inside a condition never got
+    # its `not_nil!`. Assignment targets are left alone -- they are being
+    # written, not read.
     private def rewrite_references(node : Crystal::ASTNode, names : Array(String)) : Crystal::ASTNode
-      case node
-      when Crystal::Var
-        var = node.as(Crystal::Var)
-        return Crystal::Call.new(Crystal::Var.new(var.name), "not_nil!") if names.includes?(var.name)
+      node.transform(ReferenceRewriter.new(names))
+    end
+
+    private class ReferenceRewriter < Crystal::Transformer
+      def initialize(@names : Array(String))
+      end
+
+      def transform(node : Crystal::Var) : Crystal::ASTNode
+        return Crystal::Call.new(Crystal::Var.new(node.name), "not_nil!") if @names.includes?(node.name)
         node
-      when Crystal::Expressions
-        exps = node.as(Crystal::Expressions)
-        exps.expressions = exps.expressions.map { |e| rewrite_references(e, names).as(Crystal::ASTNode) }
-        node
-      when Crystal::Call
-        call = node.as(Crystal::Call)
-        call.obj = call.obj.try { |o| rewrite_references(o, names) }
-        call.args = call.args.map { |a| rewrite_references(a, names).as(Crystal::ASTNode) }
-        call.block = call.block.try { |b| rewrite_references(b, names).as(Crystal::Block) }
-        node
-      when Crystal::Assign
-        assign = node.as(Crystal::Assign)
-        assign.value = rewrite_references(assign.value, names)
-        node
-      when Crystal::Block
-        block = node.as(Crystal::Block)
-        block.body = rewrite_references(block.body, names)
-        node
-      when Crystal::If, Crystal::Unless
-        n = node
-        n.then = rewrite_references(n.then, names)
-        n.else = rewrite_references(n.else, names)
-        node
-      else
+      end
+
+      def transform(node : Crystal::Assign) : Crystal::ASTNode
+        node.value = node.value.transform(self)
+        node.target = node.target.transform(self) unless node.target.is_a?(Crystal::Var)
         node
       end
     end
