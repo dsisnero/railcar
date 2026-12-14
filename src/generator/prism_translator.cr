@@ -839,6 +839,9 @@ module Railcar
       case prism_block = node.block
       when Prism::BlockNode
         block = translate(prism_block).as(Crystal::Block)
+        if array_of_arrays?(node.receiver) && block.args.size > 1
+          block = destructure_array_block(block)
+        end
       when Prism::BlockArgumentNode
         argument = prism_block.as(Prism::BlockArgumentNode)
         if argument.expression.is_a?(Prism::SymbolNode)
@@ -891,6 +894,37 @@ module Railcar
       result = locate(Crystal::BoolLiteral.new(true), node)
       Notes.tag(result, note)
       result
+    end
+
+    # `[[1, 2]].each do |a, b|` yields one Array per iteration, while Crystal's
+    # Array#map/each checks the block arity against one element. Destructure
+    # the element explicitly in the block instead.
+    private def array_of_arrays?(node : Prism::Node?) : Bool
+      return false unless node.is_a?(Prism::ArrayNode)
+      elements = node.as(Prism::ArrayNode).elements
+      return false if elements.empty?
+      elements.all? { |e| e.is_a?(Prism::ArrayNode) }
+    end
+
+    private def destructure_array_block(block : Crystal::Block) : Crystal::Block
+      @@block_temp += 1
+      temp = Crystal::Var.new("__pair#{@@block_temp}")
+      prelude = [] of Crystal::ASTNode
+      block.args.each_with_index do |arg, index|
+        next if arg.name.empty?
+        element = Crystal::Call.new(temp.clone, "[]", [
+          Crystal::NumberLiteral.new(index.to_s).as(Crystal::ASTNode),
+        ])
+        prelude << Crystal::Assign.new(Crystal::Var.new(arg.name), element).as(Crystal::ASTNode)
+      end
+      body = if existing = block.body.as?(Crystal::Expressions)
+               Crystal::Expressions.new(prelude + existing.expressions)
+             else
+               Crystal::Expressions.new(prelude + [block.body.as(Crystal::ASTNode)])
+             end
+      rebuilt = Crystal::Block.new(args: [temp], body: body)
+      rebuilt.location = block.location
+      rebuilt
     end
 
     # `&:to_s` -> a block whose body calls to_s on its argument.

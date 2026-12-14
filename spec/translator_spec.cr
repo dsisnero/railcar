@@ -99,6 +99,13 @@ describe Railcar::PrismTranslator do
   end
 
   describe "blocks and block arguments" do
+    it "destructures a block over an array-of-arrays literal" do
+      result = translate("[[1, 2], [3, 4]].map { |a, b| a + b }")
+      result.should match(/map do \|__pair\d+\|/)
+      result.should contain "a = __pair"
+      result.should contain "b = __pair"
+    end
+
     it "turns block.nil? into !block_given?" do
       result = translate("def guard(&blk)\n  blk.nil?\nend")
       result.should contain "!block_given?"
