@@ -294,6 +294,12 @@ module Railcar
         locate(Crystal::And.new(translate(node.left), translate(node.right)), node)
       when Prism::OrNode
         locate(Crystal::Or.new(translate(node.left), translate(node.right)), node)
+      when Prism::RescueModifierNode
+        # `expr rescue fallback` is a begin/rescue in a single expression. Like
+        # Ruby's bare rescue, Crystal's catches everything the runtime raises;
+        # there is no StandardError in Crystal to narrow it to.
+        rescue_node = Crystal::Rescue.new(translate(node.rescue_expression), nil, nil)
+        locate(Crystal::ExceptionHandler.new(translate(node.expression), [rescue_node]), node)
       when Prism::UnlessNode
         cond = translate(node.predicate)
         then_body = node.statements ? translate(node.statements.not_nil!) : Crystal::Nop.new

@@ -715,6 +715,12 @@ module Prism
         skip_location # opening_loc
         skip_location # closing_loc
         node
+      when 128 # RescueModifierNode: node, location, node
+        node = RescueModifierNode.new
+        node.expression = read_node # expression before `rescue`
+        skip_location               # rescue keyword
+        node.rescue_expression = read_node
+        node
       when 141 # StringNode: location?, location, location?, string
         node = StringNode.new
         skip_optional_location # opening_loc

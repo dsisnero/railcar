@@ -749,6 +749,15 @@ module Prism
     end
   end
 
+  class RescueModifierNode < Node
+    property expression : Node = GenericNode.new(0)
+    property rescue_expression : Node = GenericNode.new(0)
+
+    def children : Array(Node)
+      [expression, rescue_expression]
+    end
+  end
+
   class UnlessNode < Node
     property predicate : Node = GenericNode.new(0)
     property statements : Node? = nil

@@ -98,6 +98,19 @@ describe Railcar::PrismTranslator do
     end
   end
 
+  describe "rescue modifier" do
+    it "translates a trailing rescue into a begin/rescue expression" do
+      result = translate("value = parse(text) rescue nil")
+      result.should contain "rescue"
+      result.should contain "parse(text)"
+      result.should contain "nil"
+    end
+
+    it "keeps the rescue value as the value of the expression" do
+      translate("(1 / 0 rescue 42)").should contain "rescue"
+    end
+  end
+
   describe "constants" do
     it "translates constant read" do
       translate("Foo").should eq "Foo"
