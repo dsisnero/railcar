@@ -263,14 +263,28 @@ def annotate(gem, dir, rounds: 15)
     r = project(gem, dir, annotations: map_path)
     return { gem: gem, status: "COMPILES", rounds: round, annotations: annotations } if r[:error].nil?
 
-    found = parse_inference_errors(r[:log])
-    new_ones = found.reject { |(klass, ivar)| annotations.dig(klass, ivar) }
-    if new_ones.empty?
-      return { gem: gem, status: "stuck", error: r[:error], rounds: round, annotations: annotations }
+    # Two kinds of error carry a usable answer: one names a variable it cannot
+    # infer, the other names a variable whose declared type is too narrow and
+    # says exactly which type it is missing.
+    changes = 0
+
+    parse_inference_errors(r[:log]).each do |(klass, ivar)|
+      next if annotations.dig(klass, ivar)
+      (annotations[klass] ||= {})[ivar] = "Railcar::Any"
+      changes += 1
     end
 
-    new_ones.each do |(klass, ivar)|
-      (annotations[klass] ||= {})[ivar] = "Railcar::Any"
+    # The pattern captures ivar first, then the class.
+    parse_mismatch_errors(r[:log]).each do |(ivar, klass, declared, offending)|
+      existing = annotations.dig(klass, ivar)
+      widened = [declared, offending].reject { |t| t.nil? || t.empty? }.uniq.join(" | ")
+      next if existing == widened
+      (annotations[klass] ||= {})[ivar] = widened
+      changes += 1
+    end
+
+    if changes.zero?
+      return { gem: gem, status: "stuck", error: r[:error], rounds: round, annotations: annotations }
     end
   end
 
@@ -284,6 +298,14 @@ def parse_inference_errors(log)
   found = log.scan(/can't infer the type of instance variable '(@?\w+)' of ([A-Z]\w*(?:::[A-Z]\w*)*)/)
   found += log.scan(/instance variable '(@?\w+)' of ([A-Z]\w*(?:::[A-Z]\w*)*) was inferred to be Nil/)
   found.map { |ivar, klass| [klass, ivar] }.uniq
+end
+
+# "instance variable '@x' of A::B must be (T), not U" -- the compiler names both
+# the type it has and the one it is missing, so the union of the two is exactly
+# what the variable needs.
+def parse_mismatch_errors(log)
+  return [] if log.nil?
+  log.scan(/instance variable '(@?\w+)' of ([A-Z]\w*(?:::[A-Z]\w*)*) must be (.+?), not (.+)$/)
 end
 
 if command == "annotate"
