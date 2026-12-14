@@ -121,6 +121,8 @@ module Railcar
         gather_calls(node.then, into); gather_calls(node.else, into)
       when Crystal::Block
         gather_calls(node.body, into)
+      when Crystal::VisibilityModifier
+        gather_calls(node.exp, into)
       end
     end
 

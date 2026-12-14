@@ -62,7 +62,8 @@ module Railcar
           note_fallback(node)
         end
         node.entries.each { |e| fill_remaining(e.key); fill_remaining(e.value) }
-      when Crystal::Expressions then node.expressions.each { |e| fill_remaining(e) }
+      when Crystal::Expressions        then node.expressions.each { |e| fill_remaining(e) }
+      when Crystal::VisibilityModifier then fill_remaining(node.exp)
       when Crystal::Def
         node.args.each { |arg| fill_remaining(arg.default_value) }
         fill_remaining(node.body)
@@ -154,6 +155,8 @@ module Railcar
         node.expressions.each { |e| collect(e) }
       when Crystal::Block
         collect(node.body)
+      when Crystal::VisibilityModifier
+        collect(node.exp)
       when Crystal::ClassDef, Crystal::ModuleDef
         collect(node.body)
       when Crystal::If, Crystal::Unless

@@ -90,16 +90,21 @@ module Railcar
         # `private` line is not even valid syntax there. Track it and apply it
         # to the definitions that follow.
         visibility : Crystal::Visibility? = nil
-        translated = node.body.map do |statement|
+        translated = [] of Crystal::ASTNode
+        node.body.each do |statement|
           if (mode = bare_visibility(statement))
             visibility = mode
-            Crystal::Nop.new.as(Crystal::ASTNode)
+            translated << Crystal::Nop.new.as(Crystal::ASTNode)
+          elsif (named = named_visibility(statement))
+            mode, names = named
+            apply_visibility(translated, mode, names)
+            translated << Crystal::Nop.new.as(Crystal::ASTNode)
           else
             result = translate(statement)
             if visibility && result.is_a?(Crystal::Def)
-              result.visibility = visibility.not_nil!
+              result = wrap_visibility(visibility.not_nil!, result.as(Crystal::Def))
             end
-            result
+            translated << result
           end
         end
 
@@ -1207,6 +1212,52 @@ module Railcar
       when "private"   then Crystal::Visibility::Private
       when "protected" then Crystal::Visibility::Protected
       when "public"    then Crystal::Visibility::Public
+      end
+    end
+
+    # Ruby's `private :foo` / `protected :foo, :bar` sets visibility on methods
+    # defined earlier in the same body. Crystal spells that `private def foo`
+    # at the definition, and `protected(:foo)` is not a call it accepts -- the
+    # parser reads `protected` as a visibility modifier and rejects whatever
+    # follows. Recognised here and folded onto the earlier Defs instead.
+    private def named_visibility(node : Prism::Node) : {Crystal::Visibility, Array(String)}?
+      return unless node.is_a?(Prism::CallNode)
+      call = node.as(Prism::CallNode)
+      return unless call.receiver.nil? && call.block.nil?
+      mode = case call.name
+             when "private"   then Crystal::Visibility::Private
+             when "protected" then Crystal::Visibility::Protected
+             when "public"    then Crystal::Visibility::Public
+             else                  nil
+             end
+      return unless mode
+      args = call.arg_nodes
+      return if args.empty?
+      names = [] of String
+      args.each do |arg|
+        # Only literal symbols can be resolved; a computed method name is Ruby
+        # metaprogramming with no static equivalent.
+        return unless arg.is_a?(Prism::SymbolNode)
+        names << arg.as(Prism::SymbolNode).value
+      end
+      {mode.not_nil!, names}
+    end
+
+    # Crystal's semantic phase reads visibility from a VisibilityModifier
+    # wrapper, and so does its printer; setting Def#visibility alone would be
+    # accepted by the compiler but the emitted source would drop the keyword.
+    private def wrap_visibility(mode : Crystal::Visibility,
+                                def_node : Crystal::Def) : Crystal::ASTNode
+      def_node.visibility = mode
+      Crystal::VisibilityModifier.new(mode, def_node).at(def_node.location)
+    end
+
+    private def apply_visibility(translated : Array(Crystal::ASTNode),
+                                 mode : Crystal::Visibility, names : Array(String)) : Nil
+      translated.each_with_index do |previous, index|
+        if previous.is_a?(Crystal::Def) && names.includes?(previous.as(Crystal::Def).name)
+          translated[index] = wrap_visibility(mode, previous.as(Crystal::Def))
+        end
       end
     end
 

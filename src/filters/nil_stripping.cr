@@ -186,6 +186,8 @@ module Railcar
           walk(node.body)
         when Crystal::Block
           walk(node.as(Crystal::Block).body)
+        when Crystal::VisibilityModifier
+          walk(node.as(Crystal::VisibilityModifier).exp)
         when Crystal::Def, Crystal::ClassDef, Crystal::ModuleDef
           # Nested definitions have their own variables.
         end

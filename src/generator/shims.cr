@@ -123,6 +123,8 @@ module Railcar
           walk(call.block.try(&.body))
         when Crystal::Def
           walk(node.as(Crystal::Def).body)
+        when Crystal::VisibilityModifier
+          walk(node.as(Crystal::VisibilityModifier).exp)
         when Crystal::ClassDef
           walk(node.as(Crystal::ClassDef).body)
         when Crystal::ModuleDef

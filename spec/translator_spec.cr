@@ -242,4 +242,35 @@ describe Railcar::PrismTranslator do
       result.should contain "def set_article"
     end
   end
+
+  describe "visibility" do
+    it "applies a named visibility modifier to the earlier definition" do
+      ruby = <<-RUBY
+      class Document
+        def try_require(type, name)
+          name
+        end
+        protected :try_require
+      end
+      RUBY
+      result = translate(ruby)
+      result.should contain "protected def try_require"
+      result.should_not contain "protected(:try_require)"
+    end
+
+    it "applies a named modifier to several definitions" do
+      ruby = <<-RUBY
+      class Parser
+        def a
+        end
+        def b
+        end
+        private :a, :b
+      end
+      RUBY
+      result = translate(ruby)
+      result.should contain "private def a"
+      result.should contain "private def b"
+    end
+  end
 end
