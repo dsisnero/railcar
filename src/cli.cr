@@ -3,6 +3,7 @@ require "./generator/rbs_generator"
 require "./generator/source_parser"
 require "./generator/prism_translator"
 require "./filters/ruby_methods"
+require "./filters/string_append"
 require "./filters/index_access"
 require "./filters/attribute_reads"
 require "./filters/ivar_annotations"
@@ -118,6 +119,9 @@ def transpile(source : String, path : String, observations_path : String?,
   ast = ast.transform(Railcar::RubyMethods.new)
   ast = ast.transform(Railcar::IndexAccess.new)
   ast = ast.transform(Railcar::AttributeReads.new)
+  # After AttributeReads: a bare `out << x` has to have become `@out` first,
+  # or the assignment this pass emits would write to a local instead.
+  ast = ast.transform(Railcar::StringAppend.new)
 
   observed_returns = {} of String => String
   observed_classes = Set(String).new

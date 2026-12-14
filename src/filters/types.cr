@@ -16,6 +16,14 @@ module Railcar
     STRINGY    = %w[upcase downcase strip lstrip rstrip capitalize reverse
       chomp sub gsub split chars include? start_with? end_with?]
 
+    # Methods that answer with a String when handed one. `sub`/`gsub`/`tr` are
+    # absent on purpose: they can return non-Strings when the replacement is one
+    # (Ruby's `sub` on a String always answers String, but keeping the list to
+    # argument-free forms means no argument has to be inspected).
+    STRING_PRESERVING = %w[upcase downcase capitalize reverse strip lstrip rstrip
+      chomp chop squeeze titleize lchop rchop delete_prefix delete_suffix succ
+      dup clone freeze inspect scrub]
+
     def self.number_type(node : Crystal::NumberLiteral) : String
       raw = node.value
       (raw.includes?('.') || raw.includes?('e') || raw.includes?('E')) ? "Float64" : "Int32"
@@ -53,18 +61,37 @@ module Railcar
       when "to_sym"                 then "Symbol"
       when "abs"                    then infer(node.obj)
       when "round", "ceil", "floor" then infer(node.obj)
-      when "+", "-", "*", "/", "%", "**"
+      when "+", "*", "%"
         operands = [] of Crystal::ASTNode
         operands << node.obj.not_nil! if node.obj
         operands.concat(node.args)
-        literals = operands.select(Crystal::NumberLiteral)
-        if literals.any? { |l| number_type(l) == "Float64" }
-          "Float64"
-        elsif !literals.empty?
-          "Int32"
-        end
+        # A String operand makes the result a String for these three, and Ruby
+        # builds strings with them constantly (`" " * indent`, `"%d" % n`).
+        return "String" if operands.any? { |o| infer(o) == "String" }
+        numeric_type(operands)
+      when "-", "/", "**"
+        operands = [] of Crystal::ASTNode
+        operands << node.obj.not_nil! if node.obj
+        operands.concat(node.args)
+        numeric_type(operands)
       else
+        # Methods that answer with a String whenever they are given one.
+        if STRING_PRESERVING.includes?(node.name) && (obj = node.obj) &&
+           infer(obj) == "String"
+          return "String"
+        end
         nil
+      end
+    end
+
+    # Result type of a purely numeric operator, or nil when the operands do not
+    # say.
+    private def self.numeric_type(operands : Array(Crystal::ASTNode)) : String?
+      literals = operands.select(Crystal::NumberLiteral)
+      if literals.any? { |l| number_type(l) == "Float64" }
+        "Float64"
+      elsif !literals.empty?
+        "Int32"
       end
     end
 

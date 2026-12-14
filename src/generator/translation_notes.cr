@@ -117,6 +117,7 @@ module Railcar
       "ProcParameterType"                 => "Proc parameter has no type in the source and none could be inferred from call sites or usage; defaulted to Int32, which is only correct for integer parameters",
       "TypeFallback"                      => "no type evidence at the call sites; fell back to Railcar::Any, which erases type information wherever this container is used",
       "EmptyCollectionLiteral"            => "empty collection literal with no inferable element type; Crystal needs [] of T, so this will not compile until a value is appended or the type is annotated",
+      "StringAppend"                      => "Ruby's String#<< appends in place, so every alias of the string sees the change; Crystal strings are immutable, so the append was emitted as `x = x + ...`. Any other reference taken before this line keeps the old value",
     }
 
     DEFAULT_REASON = "no handler implemented for this node type; emitted its children as a sequence"

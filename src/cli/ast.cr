@@ -35,6 +35,7 @@ require "../filters/respond_to_html"
 require "../filters/params_expect"
 require "../filters/strong_params"
 require "../filters/redirect_to_response"
+require "../filters/string_append"
 
 # Filter registry. Only filters that can be constructed without configuration
 # are registered here — filters that need controller/model names, view helper
@@ -53,6 +54,7 @@ FILTERS = {
   "RespondToHTML"      => -> { Railcar::RespondToHTML.new.as(Crystal::Transformer) },
   "ParamsExpect"       => -> { Railcar::ParamsExpect.new.as(Crystal::Transformer) },
   "StrongParams"       => -> { Railcar::StrongParams.new.as(Crystal::Transformer) },
+  "StringAppend"       => -> { Railcar::StringAppend.new.as(Crystal::Transformer) },
 } of String => Proc(Crystal::Transformer)
 
 module RailcarAst
