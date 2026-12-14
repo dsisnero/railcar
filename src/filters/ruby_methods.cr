@@ -94,10 +94,36 @@ module Railcar
                             any? all? none? find detect flat_map each_slice]
 
     def transform(node : Crystal::Call) : Crystal::ASTNode
+      # Ruby's padding methods take a String pad; Crystal takes a Char. A
+      # one-character literal is the only case that can convert.
+      if node.name.in?("center", "ljust", "rjust") && node.args.size == 2 &&
+         (pad = node.args[1]).is_a?(Crystal::StringLiteral) &&
+         pad.as(Crystal::StringLiteral).value.size == 1
+        node.args = [
+          node.args[0],
+          Crystal::CharLiteral.new(pad.as(Crystal::StringLiteral).value[0]).as(Crystal::ASTNode),
+        ]
+      end
+
+      # `inject(:+)` passes the operator as a symbol; Crystal's reduce needs a
+      # block, but it has sum/product for exactly these two cases.
+      if node.name.in?("inject", "reduce") && node.args.size == 1 &&
+         (sym = node.args[0]).is_a?(Crystal::SymbolLiteral)
+        case sym.as(Crystal::SymbolLiteral).value
+        when ":+", "+" then node.name = "sum"
+        when ":*", "*" then node.name = "product"
+        end
+        node.args = [] of Crystal::ASTNode
+      end
+
       # Ruby's count with no argument is a size; Crystal's count requires one.
-      if node.name == "count" && node.args.empty? && node.block.nil? && node.obj
+      if node.name == "count" && node.args.empty? && node.block.nil? && node.obj &&
+         !node.obj.as(Crystal::ASTNode).is_a?(Crystal::Path)
         node.name = "size"
       end
+
+      # Range#cover? is Range#includes?.
+      node.name = "includes?" if node.name == "cover?"
 
       # Ruby's String#slice(i, n) is Crystal's str[i, n].
       if node.name == "slice" && node.args.size == 2 && node.obj

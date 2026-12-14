@@ -120,8 +120,13 @@ module Railcar
           superclass = nil
         end
         body = node.body ? translate(node.body.not_nil!) : Crystal::Nop.new
+        class_path = translate_path(node)
+        # `include Comparable` needs the including type as its argument, and
+        # `Self` is not a valid constant inside an include -- so the class name
+        # is baked in here, where it is known.
+        resolve_generic_includes(body, class_path)
         locate(Crystal::ClassDef.new(
-          translate_path(node),
+          class_path,
           body: body,
           superclass: superclass.as?(Crystal::ASTNode)
         ), node)
@@ -287,12 +292,19 @@ module Railcar
         name = case node.name
                when "Integer" then "Int32"
                when "Float"   then "Float64"
+               # Ruby's standard error root is Crystal's Exception.
+               when "StandardError" then "Exception"
+               when "RuntimeError"  then "Exception"
                else                node.name
                end
         locate(Crystal::Path.new(name), node)
 
       when Prism::ConstantPathNode
-        locate(Crystal::Path.new(node.full_path.split("::")), node)
+        full = node.full_path
+        # Ruby's numeric constants live on the concrete type in Crystal.
+        full = "Float64::INFINITY" if full == "Float::INFINITY"
+        full = "Float64::NAN" if full == "Float::NAN"
+        locate(Crystal::Path.new(full.split("::")), node)
 
       # --- Collections ---
       when Prism::ArrayNode
@@ -782,6 +794,11 @@ module Railcar
           args = node.arg_nodes
           if args.size == 1 && args[0].is_a?(Prism::Node)
             path = constant_path_for(args[0])
+            # Crystal's Comparable is generic and mixes in Self.
+            if path.names == ["Comparable"]
+              path = Crystal::Generic.new(Crystal::Path.new("Comparable"),
+                [Crystal::Path.new("Self").as(Crystal::ASTNode)]).as(Crystal::ASTNode)
+            end
             case node.name
             when "include" then return locate(Crystal::Include.new(path), node)
             when "extend"  then return locate(Crystal::Extend.new(path), node)
@@ -1191,6 +1208,30 @@ module Railcar
     end
 
     # --- Path translation ---
+
+    # Fill in the type argument for includes whose Crystal counterpart is
+    # generic (currently Comparable).
+    private def resolve_generic_includes(node : Crystal::ASTNode?, class_path : Crystal::Path) : Nil
+      return unless node
+      case node
+      when Crystal::Include
+        name_node = node.as(Crystal::Include).name
+        if name_node.is_a?(Crystal::Generic)
+          generic = name_node.as(Crystal::Generic)
+          generic.type_vars = generic.type_vars.map do |argument|
+            if argument.is_a?(Crystal::Path) && argument.as(Crystal::Path).names.last == "Self"
+              Crystal::Path.new(class_path.names.last).as(Crystal::ASTNode)
+            else
+              argument
+            end
+          end
+        end
+      when Crystal::Expressions
+        node.as(Crystal::Expressions).expressions.each { |e| resolve_generic_includes(e, class_path) }
+      when Crystal::ModuleDef, Crystal::Def
+        # Nested scopes resolve their own includes.
+      end
+    end
 
     private def translate_path(klass : Prism::ClassNode) : Crystal::Path
       case cp = klass.constant_path
