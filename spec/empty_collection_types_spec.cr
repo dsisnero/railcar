@@ -2,6 +2,7 @@ require "spec"
 require "compiler/crystal/syntax"
 require "../src/filters/empty_collection_types"
 require "../src/generator/prism_translator"
+require "../src/filters/proc_literals"
 
 def typed_collections(ruby : String) : String
   Railcar::Notes.reset
@@ -17,6 +18,13 @@ describe Railcar::EmptyCollectionTypes do
   it "infers a Hash value type from indexed assignment" do
     result = typed_collections("h = {}\nh[:k] ||= 0")
     result.should contain "{} of Symbol => Int32"
+  end
+
+  it "infers an empty array inside a lambda body" do
+    ast = Railcar::PrismTranslator.translate("f = lambda { rows = []; rows << 1 }")
+      .transform(Railcar::ProcLiterals.new)
+    source = Railcar::EmptyCollectionTypes.apply(ast).to_s
+    source.should contain "[] of Int32"
   end
 
   it "infers a Hash key and value type from []= writes" do

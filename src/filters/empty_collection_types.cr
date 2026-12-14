@@ -88,6 +88,7 @@ module Railcar
         fill_remaining(node.else)
         fill_remaining(node.ensure)
       when Crystal::Block               then fill_remaining(node.body)
+      when Crystal::ProcLiteral         then fill_remaining(node.def.body)
       when Crystal::StringInterpolation then node.expressions.each { |e| fill_remaining(e) }
       when Crystal::Or, Crystal::And
         fill_remaining(node.left)
@@ -171,6 +172,8 @@ module Railcar
         node.expressions.each { |e| collect(e) }
       when Crystal::Block
         collect(node.body)
+      when Crystal::ProcLiteral
+        collect(node.def.body)
       when Crystal::VisibilityModifier
         collect(node.exp)
       when Crystal::ClassDef, Crystal::ModuleDef

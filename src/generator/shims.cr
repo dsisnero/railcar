@@ -147,6 +147,8 @@ module Railcar
           walk(node.body)
         when Crystal::Block
           walk(node.as(Crystal::Block).body)
+        when Crystal::ProcLiteral
+          walk(node.as(Crystal::ProcLiteral).def.body)
         when Crystal::Assign
           walk(node.as(Crystal::Assign).value)
         end
