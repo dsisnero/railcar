@@ -71,8 +71,13 @@ module Railcar
       when Crystal::Assign                       then fill_remaining(node.value)
       when Crystal::OpAssign                     then fill_remaining(node.value)
       when Crystal::MultiAssign                  then node.values.each { |v| fill_remaining(v) }
-      when Crystal::If, Crystal::Unless          then fill_remaining(node.then); fill_remaining(node.else)
-      when Crystal::While, Crystal::Until        then fill_remaining(node.body)
+      when Crystal::If, Crystal::Unless
+        fill_remaining(node.cond)
+        fill_remaining(node.then)
+        fill_remaining(node.else)
+      when Crystal::While, Crystal::Until
+        fill_remaining(node.cond)
+        fill_remaining(node.body)
       when Crystal::Case
         fill_remaining(node.cond)
         node.whens.each { |w| fill_remaining(w.body) }
@@ -108,6 +113,11 @@ module Railcar
       @pending = [] of Pending
       # {scope, name} => element (or value) type
       @evidence = {} of {UInt64, String} => String
+      # Writes through an index (`h[:k] = v` / `h[:k] ||= v`) record their key
+      # and value types separately so an empty Hash literal can become
+      # Hash(K, V) instead of falling back to Symbol => Any.
+      @hash_keys = {} of {UInt64, String} => String
+      @hash_values = {} of {UInt64, String} => String
       @scope = 0_u64
     end
 
@@ -144,7 +154,13 @@ module Railcar
         # `attrs ||= {}` both writes an empty literal and provides evidence.
         record_pending(node.target, node.value)
         collect(node.value)
-        record_append(node.target, node.value)
+        target = node.target
+        if (call = target.as?(Crystal::Call)) && call.name == "[]" &&
+           (obj = call.obj) && !call.args.empty?
+          record_index_write(obj, call.args[0], node.value)
+        else
+          record_append(target, node.value)
+        end
       when Crystal::Call
         record_call(node)
         collect(node.obj)
@@ -237,7 +253,24 @@ module Railcar
         record_append(obj, node.args[0])
       elsif node.name == "[]=" && node.args.size == 2
         # `xs[i] = value` is a hash or array write; the value gives the type.
-        record_append(obj, node.args[1])
+        record_index_write(obj, node.args[0], node.args[1])
+      end
+    end
+
+    private def record_index_write(obj : Crystal::ASTNode, key_node : Crystal::ASTNode,
+                                   value : Crystal::ASTNode) : Nil
+      key = case obj
+            when Crystal::Var                            then {@scope, obj.name}
+            when Crystal::InstanceVar, Crystal::ClassVar then {0_u64, obj.name}
+            else
+              return
+            end
+      if value_type = infer_type(value)
+        @hash_values[key] ||= value_type
+        @evidence[key] ||= value_type
+      end
+      if key_type = infer_type(key_node)
+        @hash_keys[key] ||= key_type
       end
     end
 
@@ -397,7 +430,15 @@ module Railcar
 
     def apply_types : Nil
       @pending.each do |pending|
-        type = @evidence[{pending.scope, pending.name}]?
+        key = {pending.scope, pending.name}
+        type = @evidence[key]?
+
+        if pending.literal.is_a?(Crystal::HashLiteral)
+          if value_type = @hash_values[key]?
+            key_type = @hash_keys[key]? || "Symbol"
+            type = "Hash(#{key_type}, #{value_type})"
+          end
+        end
 
         # No evidence anywhere. Emit the Any placeholder rather than a bare
         # literal, so the program still compiles and Crystal's semantic phase
