@@ -9,6 +9,7 @@ require "./filters/ivar_annotations"
 require "./filters/require_rewriter"
 require "./filters/method_missing"
 require "./filters/constant_hoist"
+require "./filters/reserved_methods"
 require "./filters/recursive_lambdas"
 require "./filters/top_level_includes"
 require "./filters/forwardable"
@@ -107,6 +108,7 @@ def transpile(source : String, path : String, observations_path : String?,
   ast = ast.transform(Railcar::RecursiveLambdas.new)
   ast = ast.transform(Railcar::MethodMissing.new)
   ast = ast.transform(Railcar::ConstantHoist.new)
+  ast = ast.transform(Railcar::ReservedMethods.new)
   ast = ast.transform(Railcar::RubyMethods.new)
   ast = ast.transform(Railcar::IndexAccess.new)
   ast = ast.transform(Railcar::AttributeReads.new)
