@@ -181,6 +181,9 @@ if idx = ARGV.index("--project")
   prefix = File.expand_path(src_dir) + "/"
   entries = [] of {String, String}
   Dir.glob(File.join(src_dir, "**", "*.rb")).sort.each do |path|
+    # macOS leaves AppleDouble files beside anything copied from an archive;
+    # they are not Ruby and must not become part of the tree.
+    next if File.basename(path).starts_with?("._")
     relative = File.expand_path(path).sub(prefix, "")
     relative = relative[0...-3] if relative.ends_with?(".rb")
     entries << {path, relative}

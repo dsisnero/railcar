@@ -375,6 +375,22 @@ module Prism
         skip_location
         node.value = read_node
         node
+      when 93 # LocalVariableAndWriteNode: loc, loc, node, constant, uint32
+        node = LocalVariableAndWriteNode.new
+        skip_location
+        skip_location
+        node.value = read_node
+        node.name = read_constant
+        read_varuint
+        node
+      when 95 # LocalVariableOrWriteNode: loc, loc, node, constant, uint32
+        node = LocalVariableOrWriteNode.new
+        skip_location
+        skip_location
+        node.value = read_node
+        node.name = read_constant
+        read_varuint
+        node
       when 107 # NextNode: node?, location
         node = NextNode.new
         node.arguments = read_optional_node

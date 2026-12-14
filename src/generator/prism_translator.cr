@@ -397,6 +397,16 @@ module Railcar
 
       # --- Operator assignment: all of these are native Crystal ---
 
+      when Prism::LocalVariableOrWriteNode
+        locate(Crystal::OpAssign.new(
+          locate(Crystal::Var.new(node.name), node), "||",
+          translate(node.value)), node)
+
+      when Prism::LocalVariableAndWriteNode
+        locate(Crystal::OpAssign.new(
+          locate(Crystal::Var.new(node.name), node), "&&",
+          translate(node.value)), node)
+
       when Prism::InstanceVariableOrWriteNode
         locate(Crystal::OpAssign.new(
           locate(Crystal::InstanceVar.new(node.name), node), "||",

@@ -355,6 +355,24 @@ module Prism
     end
   end
 
+  class LocalVariableOrWriteNode < Node
+    property name : String = ""
+    property value : Node = GenericNode.new(0)
+
+    def children : Array(Node)
+      [value]
+    end
+  end
+
+  class LocalVariableAndWriteNode < Node
+    property name : String = ""
+    property value : Node = GenericNode.new(0)
+
+    def children : Array(Node)
+      [value]
+    end
+  end
+
   class CaseNode < Node
     property predicate : Node? = nil
     property conditions : Array(Node) = [] of Node
