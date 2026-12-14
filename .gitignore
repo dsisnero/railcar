@@ -7,3 +7,4 @@ blog_server
 blog.db
 *.swp
 /corpus/
+/temp/

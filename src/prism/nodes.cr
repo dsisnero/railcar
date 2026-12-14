@@ -632,6 +632,15 @@ module Prism
     end
   end
 
+  # `&:method` -- the block shorthand, whose argument is a symbol.
+  class BlockArgumentNode < Node
+    property expression : Node? = nil
+
+    def children : Array(Node)
+      expression ? [expression.not_nil!] : [] of Node
+    end
+  end
+
   class BlockParametersNode < Node
     property parameters : Node? = nil
     property locals : Array(String) = [] of String

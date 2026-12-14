@@ -40,6 +40,12 @@ module Railcar
       "fail"        => "raise",
       # Crystal spells Enumerable#inject as reduce.
       "inject"      => "reduce",
+      # Aliases Crystal does not define under the Ruby spelling.
+      "detect"      => "find",
+      "collect"     => "map",
+      "find_all"    => "select",
+      "key?"        => "has_key?",
+      "member?"     => "includes?",
       "length"      => "size",
       "include?"    => "includes?",
       "start_with?" => "starts_with?",

@@ -329,6 +329,11 @@ module Prism
         skip_location
         node.value = read_node
         node
+      when 12 # BlockArgumentNode: node?, location
+        node = BlockArgumentNode.new
+        node.expression = read_optional_node
+        skip_location
+        node
       when 16 # BlockParametersNode: node?, node[], location?, location?
         node = BlockParametersNode.new
         node.parameters = read_optional_node

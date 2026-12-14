@@ -731,9 +731,16 @@ module Railcar
         end
       end
 
-      # Handle block
-      block = if prism_block = node.block
-                prism_block.is_a?(Prism::BlockNode) ? translate(prism_block).as(Crystal::Block) : nil
+      # Handle block. Ruby's `&:method` shorthand becomes a block calling that
+      # method on its implicit argument; dropping it silently compiled and
+      # produced `nums.map` instead of `nums.map(&.to_s)`.
+      block = case prism_block = node.block
+              when Prism::BlockNode
+                translate(prism_block).as(Crystal::Block)
+              when Prism::BlockArgumentNode
+                shorthand_block(prism_block.as(Prism::BlockArgumentNode))
+              when Nil
+                nil
               else
                 nil
               end
@@ -750,6 +757,15 @@ module Railcar
       # AST renders as. Writing our own printer is the only way to change that;
       # the parens are valid, formatter-stable Crystal, so they stay.
       locate(call, node)
+    end
+
+    # `&:to_s` -> a block whose body calls to_s on its argument.
+    private def shorthand_block(node : Prism::BlockArgumentNode) : Crystal::Block?
+      expression = node.expression
+      return nil unless expression.is_a?(Prism::SymbolNode)
+      argument = Crystal::Var.new("__arg0")
+      body = Crystal::Call.new(Crystal::Var.new("__arg0"), expression.as(Prism::SymbolNode).value)
+      Crystal::Block.new(args: [argument], body: body.as(Crystal::ASTNode))
     end
 
     # Check if the last argument is a keyword hash (common Rails pattern)
