@@ -59,11 +59,13 @@ module Railcar
       # Compile-time introspection; Crystal has it under a different spelling.
       "respond_to?" => "responds_to?",
       # Crystal spells the current-directory magic constant in upper case.
-      "__dir__"     => "__DIR__",
-      "length"      => "size",
-      "include?"    => "includes?",
-      "start_with?" => "starts_with?",
-      "end_with?"   => "ends_with?",
+      "__dir__"       => "__DIR__",
+      "length"        => "size",
+      "include?"      => "includes?",
+      "start_with?"   => "starts_with?",
+      "end_with?"     => "ends_with?",
+      "delete_prefix" => "lchop",
+      "delete_suffix" => "rchop",
     }
 
     # Ruby's Kernel conversion functions are global calls; Crystal spells them
