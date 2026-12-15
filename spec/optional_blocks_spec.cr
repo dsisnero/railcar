@@ -43,3 +43,22 @@ describe Railcar::OptionalBlocks do
     source.scan(/def always/).size.should eq 1
   end
 end
+
+describe Railcar::OptionalBlocks do
+  it "splits a method that tests a captured block's presence into overloads" do
+    ast = Crystal::Parser.parse(<<-CR)
+    def maybe(&block : Int32 -> Int32)
+      if block
+        block.call(1)
+      else
+        :none
+      end
+    end
+    CR
+    source = ast.transform(Railcar::OptionalBlocks.new).to_s
+    source.scan(/def maybe/).size.should eq 2
+    source.should contain "def maybe(&block : Int32 -> Int32)"
+    source.should contain ":none"
+    source.split("def maybe").last.should_not contain "block"
+  end
+end

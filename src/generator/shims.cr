@@ -358,6 +358,44 @@ module Railcar
       end
       CRYSTAL
 
+    # Convert a Ruby value that is a union of differently-typed Arrays (for
+    # example `Hash#fetch` returning any option value) into one Array(T).
+    # Crystal rejects `.as(Array(T))` between different Array generic
+    # instantiations; rebuilding the array is the safe runtime-checked form.
+    ARRAY_COERCE = <<-CRYSTAL
+      module Railcar
+        def self.__array_element(value, type : T.class) forall T
+          {% if T < Array %}
+            __to_array(value, {{ T.type_vars[0] }})
+          {% else %}
+            value.as(T)
+          {% end %}
+        end
+
+        def self.__to_array(value, type : T.class) : Array(T) forall T
+          result = [] of T
+          if value.is_a?(Array)
+            value.each do |element|
+              result << __array_element(element, T)
+            end
+          else
+            raise TypeCastError.new("expected Array, got \#{value.class}")
+          end
+          result
+        end
+      end
+      CRYSTAL
+
+    # Ruby's NameError family. Crystal has no NameError (const_get/rescue sites
+    # use it); RuntimeError is the nearest existing superclass.
+    RUBY_NAME_ERROR = <<-CRYSTAL
+      class NameError < RuntimeError
+      end
+
+      class NoMethodError < NameError
+      end
+      CRYSTAL
+
     # Which shim each trigger implies. A trigger is a substring of the emitted
     # source; the shim is prepended when it appears.
     # Which method name implies which shim.
@@ -368,6 +406,7 @@ module Railcar
     # pulled in a shim that was not needed.
     BY_METHOD = {
       "pack"          => ARRAY_PACK,
+      "__to_array"    => ARRAY_COERCE,
       "then"          => OBJECT_THEN,
       "fetch"         => HASH_FETCH,
       "frozen?"       => FROZEN,
@@ -395,6 +434,7 @@ module Railcar
       "[]?"           => HASH_INSPECT,
       "__object_new"  => OBJECT_NEW,
       "__array"       => RUBY_ARRAY,
+      "NameError"     => RUBY_NAME_ERROR,
     }
 
     def self.inject(source : String, ast : Crystal::ASTNode) : String
@@ -420,6 +460,12 @@ module Railcar
 
       def visit(node : Crystal::Call)
         @found << node.name if @wanted.includes?(node.name)
+        true
+      end
+
+      def visit(node : Crystal::Path)
+        last = node.names.last?
+        @found << last if last && @wanted.includes?(last)
         true
       end
 

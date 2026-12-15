@@ -28,6 +28,7 @@ describe Railcar::Pipeline do
       "ConditionalTypes",
       "HoistDefs",
       "RubyMethods",
+      "DynamicDispatch",
       "IndexAccess",
       "AttributeReads",
       "StringAppend",
@@ -36,6 +37,7 @@ describe Railcar::Pipeline do
       "ArgumentCasts",
       "ParameterTypes",
       "EmptyCollectionTypes",
+      "IvarAssignmentCasts",
       "NilStripping",
       "UnsupportedStubs",
       "ConditionalArguments",
@@ -47,12 +49,15 @@ describe Railcar::Pipeline do
     by_name["KeywordArguments"].should eq ["StructNew"]
     by_name["Forwardable"].should eq ["KeywordArguments"]
     by_name["ProcLiterals"].should eq ["RecursiveLambdas"]
+    by_name["DynamicDispatch"].should eq ["RubyMethods"]
     by_name["ConstantHoist"].should eq ["RequireGuard"]
     by_name["StringAppend"].should eq ["AttributeReads"]
     by_name["AttributeTypes"].should eq ["ApplyObservations"]
     by_name["ArgumentCasts"].should eq ["StructNew", "ApplyObservations", "AttributeTypes"]
     by_name["ParameterTypes"].should eq ["ArgumentCasts", "ApplyObservations", "AttributeTypes"]
     by_name["EmptyCollectionTypes"].should eq ["ApplyObservations", "ParameterTypes"]
+    by_name["IvarAssignmentCasts"].should eq ["EmptyCollectionTypes"]
+    by_name["NilStripping"].should eq ["IvarAssignmentCasts"]
   end
 
   it "keeps ConditionalArguments last" do

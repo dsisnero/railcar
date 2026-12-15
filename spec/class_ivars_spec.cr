@@ -97,3 +97,13 @@ describe Railcar::ClassIvars do
     Railcar::Notes.all.map(&.node_type).should_not contain "ClassIvar"
   end
 end
+
+describe Railcar::ClassIvars do
+  it "leaves a delegate macro's instance-variable target alone" do
+    ast = Crystal::Parser.parse("class Style\n  @x = 1\n  def self.x; @x; end\n  delegate :vertical, to: @border\nend")
+    source = ast.transform(Railcar::ClassIvars.new).to_s
+    source.should contain "@@x"
+    source.should contain "to: @border"
+    source.should_not contain "to: @@border"
+  end
+end

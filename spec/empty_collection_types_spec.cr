@@ -31,4 +31,36 @@ describe Railcar::EmptyCollectionTypes do
     result = typed_collections("h = {}\nh[\"k\"] = \"v\"")
     result.should contain "String => String"
   end
+  it "uses an annotated ivar type for an empty collection assignment" do
+    ast = Crystal::Parser.parse(<<-CR)
+    class Row
+      @cells : Array(String)
+      def initialize
+        @cells = [] of Int32
+      end
+    end
+    CR
+    source = Railcar::EmptyCollectionTypes.apply(ast).to_s
+    source.should contain "[] of String"
+  end
+
+  it "widens a non-empty array literal when subsequent appends add another type" do
+    result = typed_collections(<<-RUBY)
+    class A; end
+    class B < A; end
+    buffer = [B.new]
+    buffer << A.new
+    RUBY
+    result.should contain "of A | B"
+  end
+
+  it "handles non-empty and empty branches of an assigned conditional" do
+    result = typed_collections(<<-RUBY)
+    class A; end
+    class B < A; end
+    buffer = true ? [B.new] : []
+    buffer << A.new
+    RUBY
+    result.should contain "[] of A"
+  end
 end

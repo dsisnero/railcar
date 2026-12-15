@@ -31,6 +31,7 @@ require "./filters/reserved_methods"
 require "./filters/conditional_types"
 require "./filters/hoist_defs"
 require "./filters/ruby_methods"
+require "./filters/dynamic_dispatch"
 require "./filters/index_access"
 require "./filters/attribute_reads"
 require "./filters/string_append"
@@ -38,6 +39,7 @@ require "./filters/apply_observations"
 require "./filters/attribute_types"
 require "./filters/empty_collection_types"
 require "./filters/argument_casts"
+require "./filters/ivar_assignment_casts"
 require "./filters/parameter_types"
 require "./filters/nil_stripping"
 require "./filters/unsupported_stubs"
@@ -55,17 +57,24 @@ module Railcar
       getter requires : RequireRewriter?
       getter observed_returns : Hash(String, String)
       getter observed_classes : Set(String)
+      getter keyword_methods : Set(String)
+      getter? initialize_keywords : Bool
 
-      def initialize(@annotations = nil, @observations = nil, @requires = nil)
+      def initialize(@annotations = nil, @observations = nil, @requires = nil,
+                     keyword_methods : Set(String)? = nil,
+                     @initialize_keywords : Bool = false)
         @observed_returns = @observations.try(&.returns) || {} of String => String
         @observed_classes = @observations.try(&.observed_classes) || Set(String).new
+        @keyword_methods = keyword_methods || Set(String).new
       end
 
       def self.load(observations_path : String?, annotations_path : String?,
-                    requires : RequireRewriter? = nil) : Context
+                    requires : RequireRewriter? = nil,
+                    keyword_methods : Set(String)? = nil,
+                    initialize_keywords : Bool = false) : Context
         observations = observations_path.try { |path| ObservationTypes.load(path) }
         annotations = annotations_path.try { |path| IvarAnnotations.load(path) }
-        new(annotations, observations, requires)
+        new(annotations, observations, requires, keyword_methods, initialize_keywords)
       end
     end
 
@@ -88,7 +97,9 @@ module Railcar
       # Before KeywordArguments: Struct.new(keyword_init: true) must still have
       # its named argument rather than being folded into a positional Hash.
       Pass.new("KeywordArguments", ["StructNew"],
-        ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(KeywordArguments.new) }),
+        ->(ast : Crystal::ASTNode, ctx : Context) {
+          ast.transform(KeywordArguments.new(ctx.keyword_methods, ctx.initialize_keywords?))
+        }),
       # Forwardable generates `delegate ... to:`; it must run after
       # KeywordArguments so generated calls are not rewritten as input.
       Pass.new("Forwardable", ["KeywordArguments"],
@@ -126,7 +137,11 @@ module Railcar
         ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(HoistDefs.new) }),
       Pass.new("RubyMethods", Array(String).new,
         ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(RubyMethods.new) }),
-      Pass.new("IndexAccess", Array(String).new,
+      # Lower resolvable send/public_send to static cases before IndexAccess
+      # rewrites the hash lookup used to enumerate method names.
+      Pass.new("DynamicDispatch", ["RubyMethods"],
+        ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(DynamicDispatch.new) }),
+      Pass.new("IndexAccess", ["DynamicDispatch"],
         ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(IndexAccess.new) }),
       Pass.new("AttributeReads", Array(String).new,
         ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(AttributeReads.new) }),
@@ -158,7 +173,9 @@ module Railcar
         ->(ast : Crystal::ASTNode, ctx : Context) {
           EmptyCollectionTypes.apply(ast, ctx.observed_returns)
         }),
-      Pass.new("NilStripping", ["EmptyCollectionTypes"],
+      Pass.new("IvarAssignmentCasts", ["EmptyCollectionTypes"],
+        ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(IvarAssignmentCasts.new) }),
+      Pass.new("NilStripping", ["IvarAssignmentCasts"],
         ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(NilStripping.new) }),
       Pass.new("UnsupportedStubs", Array(String).new,
         ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(UnsupportedStubs.new) }),

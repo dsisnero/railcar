@@ -51,6 +51,12 @@ module Railcar
       circular = initializer ? circular_assignments(initializer.body) : Set(String).new
       nullable = assigned - (unconditional - circular)
 
+      # An explicit declaration such as `@data : Hash(...) | Nil` (from
+      # --annotations) already says the variable can be nil even when this
+      # class never assigns it. Subclasses inherit the same instance variable,
+      # so nilable declarations on an ancestor apply here too.
+      nullable += annotated_nullable(node) + inherited_nullable(node)
+
       # Only variables assigned in initialize *and* not unconditionally: one
       # assigned purely from another method is already inferred from that
       # assignment, and giving it nil would make it Nil-only.
@@ -73,6 +79,83 @@ module Railcar
       # nested inside another looked like it had no instance variables at all.
       node.body = transform_nested(node.body)
       node
+    end
+
+    @declared_nullable = {} of String => Set(String)
+    @superclass_nodes = {} of String => String
+    @scanned = false
+
+    # The root AST is an Expressions, not a single ClassDef. Collect every
+    # class's explicit nilable declarations and superclass before rewriting so
+    # a subclass can see an ancestor's annotation regardless of file order.
+    def transform(node : Crystal::Expressions) : Crystal::ASTNode
+      unless @scanned
+        @scanned = true
+        collect_declarations(node)
+      end
+      super
+    end
+
+    private def collect_declarations(node : Crystal::ASTNode?) : Nil
+      return unless node
+      case node
+      when Crystal::ClassDef
+        klass = node.as(Crystal::ClassDef)
+        name = klass.name.names.last
+        if supers = klass.superclass
+          @superclass_nodes[name] = supers.to_s.split("::").last
+        end
+        declared = annotated_nullable(klass)
+        unless declared.empty?
+          (@declared_nullable[name] ||= Set(String).new).concat(declared)
+        end
+        collect_declarations(klass.body)
+      when Crystal::ModuleDef
+        collect_declarations(node.as(Crystal::ModuleDef).body)
+      when Crystal::Expressions
+        node.as(Crystal::Expressions).expressions.each { |e| collect_declarations(e) }
+      end
+    end
+
+    # Nilable instance variables declared in this class body by an explicit
+    # type declaration (`@x : T | Nil`).
+    private def annotated_nullable(node : Crystal::ClassDef) : Set(String)
+      names = Set(String).new
+      body = node.body
+      return names unless body
+      statements = body.is_a?(Crystal::Expressions) ? body.as(Crystal::Expressions).expressions : [body]
+      statements.each do |statement|
+        next unless statement.is_a?(Crystal::TypeDeclaration)
+        declaration = statement.as(Crystal::TypeDeclaration)
+        target = declaration.var
+        next unless target.is_a?(Crystal::InstanceVar)
+        names << target.as(Crystal::InstanceVar).name if nilable_type?(declaration.declared_type)
+      end
+      names
+    end
+
+    private def inherited_nullable(node : Crystal::ClassDef) : Set(String)
+      names = Set(String).new
+      current = node.superclass.try(&.to_s.split("::").last)
+      while current
+        if declared = @declared_nullable[current]?
+          names.concat(declared)
+        end
+        current = @superclass_nodes[current]?
+      end
+      names
+    end
+
+    private def nilable_type?(type : Crystal::ASTNode?) : Bool
+      return false unless type
+      case type
+      when Crystal::Union
+        type.as(Crystal::Union).types.any? do |member|
+          member.is_a?(Crystal::Path) && member.as(Crystal::Path).names.last? == "Nil"
+        end
+      else
+        type.to_s.matches?(/\bNil\b/)
+      end
     end
 
     # Apply this pass to classes and modules declared inside a body.
@@ -202,6 +285,14 @@ module Railcar
     end
 
     class Rewriter < Crystal::Transformer
+      # Calls Ruby's nil legitimately answers (or that are the nil check
+      # itself). Wrapping these in not_nil! turns `@title.nil?` into a raise on
+      # the nil branch, which is the opposite of the Ruby semantics.
+      NIL_SAFE_METHODS = Set{
+        "nil?", "not_nil!", "responds_to?", "is_a?", "as?", "==", "!=",
+        "to_s", "inspect", "hash", "class",
+      }
+
       def initialize(@nullable : Set(String))
       end
 
@@ -211,12 +302,25 @@ module Railcar
         node.obj = node.obj.try(&.transform(self))
         node.args = node.args.map(&.transform(self).as(Crystal::ASTNode))
         node.named_args = node.named_args.try(&.map { |na|
-          Crystal::NamedArgument.new(na.name, na.value.transform(self)).as(Crystal::NamedArgument)
+          value = na.value.transform(self)
+          if node.obj.nil? && node.name == "delegate" && na.name == "to" &&
+             value.is_a?(Crystal::InstanceVar) &&
+             @nullable.includes?(value.as(Crystal::InstanceVar).name)
+            wrapper = Crystal::Call.new(value, "not_nil!")
+            loc = value.location
+            file = loc.try(&.filename).try(&.to_s) || ""
+            note = Notes.record("NilStripped", file,
+              loc.try(&.line_number) || 0, loc.try(&.column_number) || 0)
+            Notes.tag(wrapper, note)
+            value = wrapper.as(Crystal::ASTNode)
+          end
+          Crystal::NamedArgument.new(na.name, value).as(Crystal::NamedArgument)
         })
         node.block = node.block.try(&.transform(self).as(Crystal::Block))
 
         if (obj = node.obj) && obj.is_a?(Crystal::InstanceVar) &&
-           @nullable.includes?(obj.as(Crystal::InstanceVar).name)
+           @nullable.includes?(obj.as(Crystal::InstanceVar).name) &&
+           !NIL_SAFE_METHODS.includes?(node.name)
           wrapper = Crystal::Call.new(obj.as(Crystal::InstanceVar), "not_nil!")
           loc = obj.location
           file = loc.try(&.filename).try(&.to_s) || ""

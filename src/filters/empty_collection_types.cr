@@ -64,6 +64,8 @@ module Railcar
         node.entries.each { |e| fill_remaining(e.key); fill_remaining(e.value) }
       when Crystal::Expressions        then node.expressions.each { |e| fill_remaining(e) }
       when Crystal::VisibilityModifier then fill_remaining(node.exp)
+      when Crystal::Cast, Crystal::NilableCast
+        fill_remaining(node.obj)
       when Crystal::Def
         node.args.each { |arg| fill_remaining(arg.default_value) }
         fill_remaining(node.body)
@@ -114,6 +116,10 @@ module Railcar
       @pending = [] of Pending
       # {scope, name} => element (or value) type
       @evidence = {} of {UInt64, String} => String
+      # Keys that received an append (`<<`, `+=`, index write), as opposed to
+      # a parameter/ivar type seed. Only these can widen a non-empty literal.
+      @append_keys = Set({UInt64, String}).new
+      @append_evidence = {} of {UInt64, String} => String
       # Writes through an index (`h[:k] = v` / `h[:k] ||= v`) record their key
       # and value types separately so an empty Hash literal can become
       # Hash(K, V) instead of falling back to Symbol => Any.
@@ -130,6 +136,8 @@ module Railcar
       return unless node
 
       case node
+      when Crystal::Cast, Crystal::NilableCast
+        collect(node.obj)
       when Crystal::Def
         previous = @scope
         @scope = node.object_id
@@ -178,6 +186,18 @@ module Railcar
         collect(node.exp)
       when Crystal::ClassDef, Crystal::ModuleDef
         collect(node.body)
+      when Crystal::TypeDeclaration
+        declaration = node.as(Crystal::TypeDeclaration)
+        name = case target = declaration.var
+               when Crystal::InstanceVar, Crystal::ClassVar then target.name
+               end
+        if name
+          type = declaration.declared_type.to_s
+          unless type == Railcar::Prelude::ANY
+            @evidence[{0_u64, name}] ||= type
+          end
+        end
+        collect(declaration.value) if declaration.value
       when Crystal::If, Crystal::Unless
         balance_branches(node.then, node.else)
         collect(node.cond); collect(node.then); collect(node.else)
@@ -239,7 +259,26 @@ module Railcar
     end
 
     private def record_pending(target : Crystal::ASTNode, value : Crystal::ASTNode) : Nil
-      return unless empty_collection?(value)
+      # `buffer = cond ? [Separator.new] : []` has the literals in the branches,
+      # but they are still elements of the same variable.
+      case value
+      when Crystal::If
+        branch = value.as(Crystal::If)
+        record_pending(target, branch.then) if branch.then
+        record_pending(target, branch.else) if branch.else
+        return
+      when Crystal::Unless
+        branch = value.as(Crystal::Unless)
+        record_pending(target, branch.then) if branch.then
+        record_pending(target, branch.else) if branch.else
+        return
+      end
+      # Empty literals always need annotation (or the Any fallback). A non-empty
+      # Array literal assigned to a variable that later receives a broader
+      # element type (e.g. `buffer = [Separator.new(...)]` followed by
+      # `buffer << row`) also needs its element type widened, or Crystal fixes
+      # the array at Separator and rejects the Row append.
+      return unless empty_collection?(value) || value.is_a?(Crystal::ArrayLiteral)
       case target
       when Crystal::Var
         @pending << Pending.new(literal: value, scope: @scope, name: target.name)
@@ -271,6 +310,8 @@ module Railcar
       if value_type = infer_type(value)
         @hash_values[key] ||= value_type
         @evidence[key] ||= value_type
+        @append_evidence[key] ||= value_type
+        @append_keys << key
       end
       if key_type = infer_type(key_node)
         @hash_keys[key] ||= key_type
@@ -287,6 +328,8 @@ module Railcar
 
       if type = infer_type(value)
         @evidence[key] ||= type
+        @append_evidence[key] ||= type
+        @append_keys << key
       end
     end
 
@@ -445,8 +488,12 @@ module Railcar
 
         # No evidence anywhere. Emit the Any placeholder rather than a bare
         # literal, so the program still compiles and Crystal's semantic phase
-        # can be run over it to read the real type back (see --infer).
+        # can be run over it to read the real type back (see --infer). Non-empty
+        # literals already have a type from their elements, so leave those alone.
         unless type
+          if !empty_collection?(pending.literal)
+            next
+          end
           loc = pending.literal.location
           file = loc.try(&.filename).try(&.to_s) || ""
           Notes.record("EmptyCollectionLiteral", file,
@@ -462,6 +509,18 @@ module Railcar
         case literal = pending.literal
         when Crystal::ArrayLiteral
           element = base.starts_with?("Array(") && base.ends_with?(")") ? base.byte_slice(6, base.bytesize - 7) : base
+          if !literal.elements.empty?
+            # Only widen a non-empty literal when this variable is appended to
+            # and the literal's own element type differs from the append type.
+            next unless @append_keys.includes?(key)
+            appended = @append_evidence[key]?
+            if appended
+              element = appended.starts_with?("Array(") && appended.ends_with?(")") ? appended.byte_slice(6, appended.bytesize - 7) : appended
+            end
+            if own = common_type(literal.elements)
+              element = "#{element} | #{own}" unless element == own || element.split(" | ").includes?(own)
+            end
+          end
           literal.of = type_node(element)
         when Crystal::HashLiteral
           if base.starts_with?("Hash(") && base.ends_with?(")")

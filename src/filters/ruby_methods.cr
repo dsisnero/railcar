@@ -250,10 +250,48 @@ module Railcar
       # Range#cover? is Range#includes?.
       node.name = "includes?" if node.name == "cover?"
 
+      # `node.named_args` still holds `invalid: :replace` if KeywordArguments
+      # has not folded it (for example when the filter is invoked alone).
+      if node.name == "encode" && node.obj && node.args.size == 1 &&
+         (named = node.named_args) && (invalid = named.find { |na| na.name == "invalid" })
+        encoding = node.args[0]
+        if encoding.is_a?(Crystal::StringLiteral) &&
+           encoding.as(Crystal::StringLiteral).value.downcase.delete("-").in?("utf8", "utf_8") &&
+           (value = invalid.value).is_a?(Crystal::SymbolLiteral) &&
+           value.as(Crystal::SymbolLiteral).value.lchop(':') == "replace"
+          node.name = "scrub"
+          node.args = [] of Crystal::ASTNode
+          node.named_args = nil
+        end
+      end
+
+      # Ruby's `str.encode("utf-8", invalid: :replace)` is the idiom for
+      # scrubbing invalid bytes into a valid UTF-8 String. Crystal's
+      # String#encode returns Bytes (the raw encoding conversion), while
+      # String#scrub is the method with the same result for this common case.
+      if node.name == "encode" && node.obj && node.args.size == 2 &&
+         (encoding = node.args[0]).is_a?(Crystal::StringLiteral) &&
+         (options = node.args[1]).is_a?(Crystal::HashLiteral) &&
+         encoding.as(Crystal::StringLiteral).value.downcase.delete("-").in?("utf8", "utf_8")
+        entries = options.as(Crystal::HashLiteral).entries
+        if entries.size == 1
+          key = entries[0].key
+          value = entries[0].value
+          if key.is_a?(Crystal::SymbolLiteral) &&
+             key.as(Crystal::SymbolLiteral).value.lchop(':') == "invalid" &&
+             value.is_a?(Crystal::SymbolLiteral) &&
+             value.as(Crystal::SymbolLiteral).value.lchop(':') == "replace"
+            node.name = "scrub"
+            node.args = [] of Crystal::ASTNode
+          end
+        end
+      end
+
       # Ruby's String#lines keeps each line's terminator; Crystal's strips it.
       # Rename our zero-argument form to a shim that preserves Ruby semantics.
       if node.name == "lines" && node.obj && node.args.empty? &&
-         node.named_args.nil? && node.block.nil?
+         node.named_args.nil? && node.block.nil? &&
+         !@defined_methods.includes?("lines")
         node.name = "__lines"
       end
 

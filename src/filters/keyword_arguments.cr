@@ -23,9 +23,35 @@ require "compiler/crystal/syntax"
 
 module Railcar
   class KeywordArguments < Crystal::Transformer
-    @keyword_defs = Set(String).new
-    @initialize_keywords = false
+    @keyword_defs : Set(String)
+    @initialize_keywords : Bool
     @scanned = false
+
+    # `known_methods` / `known_initialize` carry definitions from sibling files
+    # in project mode. A call in table.rb to `Separator.new(border_type: ...)`
+    # cannot see separator.rb's keyword signature from a single-file scan, so
+    # project mode seeds the scan with every file's definitions.
+    def initialize(known_methods : Set(String) = Set(String).new,
+                   known_initialize : Bool = false)
+      @keyword_defs = Set(String).new
+      @keyword_defs.concat(known_methods)
+      @initialize_keywords = known_initialize
+    end
+
+    # Collect method names with keyword parameters from an already translated
+    # AST, for project-mode seeding.
+    def self.collect_keywords(ast : Crystal::ASTNode) : {Set(String), Bool}
+      pass = new
+      pass.absorb(ast)
+      {pass.keyword_defs, pass.initialize_keywords?}
+    end
+
+    protected def absorb(ast : Crystal::ASTNode) : Nil
+      scan(ast)
+    end
+
+    protected getter keyword_defs
+    protected getter? initialize_keywords
 
     def transform(node : Crystal::Expressions) : Crystal::ASTNode
       # Scan the whole program once. Resetting per Expressions threw away every
@@ -33,8 +59,6 @@ module Railcar
       # so calls after any such def had their keywords folded into a Hash.
       unless @scanned
         @scanned = true
-        @keyword_defs = Set(String).new
-        @initialize_keywords = false
         scan(node)
       end
       # Recurse through the base implementation, which is what walks children

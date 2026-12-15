@@ -69,13 +69,36 @@ observations_path = begin
   end
 end
 
+# Cross-file keyword definitions for project mode. `--keyword-defs FILE`
+# supplies JSON from an external driver (tools/corpus.rb); project mode scans
+# the tree itself.
+keyword_defs_path = begin
+  index = ARGV.index("--keyword-defs")
+  if index
+    value = ARGV[index + 1]?
+    ARGV.delete_at(index + 1)
+    ARGV.delete_at(index)
+    value
+  end
+end
+
+def load_keyword_defs(path : String?) : {Set(String), Bool}
+  return {Set(String).new, false} unless path
+  raw = JSON.parse(File.read(path))
+  methods = Set(String).new
+  raw["methods"]?.try(&.as_a).try(&.each { |m| methods << m.as_s })
+  {methods, raw["initialize"]?.try(&.as_bool) || false}
+end
+
 # The translation pipeline, shared by single-file and project modes.
 def transpile(source : String, path : String, observations_path : String?,
-              annotations_path : String?, requires : Railcar::RequireRewriter? = nil) : String
+              annotations_path : String?, requires : Railcar::RequireRewriter? = nil,
+              keyword_defs : {Set(String), Bool} = {Set(String).new, false}) : String
   Railcar::Notes.reset
 
   ast = Railcar::PrismTranslator.translate(source, path)
-  context = Railcar::Pipeline::Context.load(observations_path, annotations_path, requires)
+  context = Railcar::Pipeline::Context.load(observations_path, annotations_path, requires,
+    keyword_methods: keyword_defs[0], initialize_keywords: keyword_defs[1])
   ast = Railcar::Pipeline.apply(ast, context)
 
   emitted = Railcar::Comments.emit(ast)
@@ -102,7 +125,8 @@ if idx = ARGV.index("--emit")
   Railcar::Notes.reset
 
   crystal = begin
-    transpile(source, path, observations_path, annotations_path)
+    keyword_defs = load_keyword_defs(keyword_defs_path)
+    transpile(source, path, observations_path, annotations_path, nil, keyword_defs)
   rescue ex
     # Unparseable input is the one case with nothing to emit.
     STDERR.puts "railcar: parse failed: #{ex.message}"
@@ -197,6 +221,19 @@ if idx = ARGV.index("--project")
   files = {} of String => String
   entries.each { |entry| files[entry[1]] = entry[1] }
 
+  # Keyword parameters are a whole-project property: one file's `new(...)`
+  # may target a separate file's keyword signature.
+  project_keywords = Set(String).new
+  project_initialize_keywords = false
+  entries.each do |entry|
+    parsed = Railcar::PrismTranslator.translate(File.read(entry[0]), entry[0])
+    found, found_init = Railcar::KeywordArguments.collect_keywords(parsed)
+    project_keywords.concat(found)
+    project_initialize_keywords ||= found_init
+  rescue
+    # Unparseable files already report a stub when transpiled below.
+  end
+
   written = 0
   entries.each do |entry|
     path = entry[0]
@@ -206,7 +243,8 @@ if idx = ARGV.index("--project")
 
     rewriter = Railcar::RequireRewriter.new(files, relative)
     crystal = begin
-      transpile(File.read(path), path, observations_path, annotations_path, rewriter)
+      transpile(File.read(path), path, observations_path, annotations_path, rewriter,
+        {project_keywords, project_initialize_keywords})
     rescue ex
       STDERR.puts "railcar: parse failed: #{path}: #{ex.message}"
       "# railcar: could not parse #{path}\n"

@@ -440,7 +440,21 @@ module Railcar
           forward = Crystal::Call.new(nil, old_name.value, [
             Crystal::Splat.new(Crystal::Var.new("args")).as(Crystal::ASTNode),
           ])
-          locate(Crystal::Def.new(new_name.value, [rest], body: forward, splat_index: 0), node)
+          forwarding = locate(Crystal::Def.new(new_name.value, [rest], body: forward, splat_index: 0), node).as(Crystal::ASTNode)
+          if new_name.value == "to_s"
+            # Crystal's printing protocol calls `to_s(io : IO)`. A splat
+            # forwarding `to_s(*args)` would swallow that IO argument and try
+            # to pass it to the aliased method (e.g. Table#render takes none).
+            io_arg = Crystal::Arg.new("io", restriction: Crystal::Path.new("IO"))
+            io_body = Crystal::Call.new(
+              Crystal::Var.new("io"), "<<",
+              [Crystal::Call.new(nil, "to_s").as(Crystal::ASTNode)] of Crystal::ASTNode)
+            to_io = Crystal::Def.new("to_s", [io_arg], body: io_body,
+              return_type: Crystal::Path.new("Nil"))
+            locate(Crystal::Expressions.new([forwarding, to_io.as(Crystal::ASTNode)]), node)
+          else
+            forwarding
+          end
         else
           note = record_note("AliasMethodNode", node)
           result = Crystal::Nop.new
@@ -668,14 +682,12 @@ module Railcar
     # with a syntax error, which needs a different answer.
     CRYSTAL_KEYWORD_METHODS = %w[macro lib fun struct enum annotation abstract]
 
-    DYNAMIC_DISPATCH        = %w[send __send__ public_send]
     RUNTIME_METAPROGRAMMING = %w[define_method define_singleton_method method_method
       instance_variable_get instance_variable_set
       instance_variables define_method
       instance_eval class_eval module_eval eval]
 
     private def metaprogramming_kind(name : String) : String?
-      return "DynamicDispatch" if DYNAMIC_DISPATCH.includes?(name)
       return "RuntimeMetaprogramming" if RUNTIME_METAPROGRAMMING.includes?(name)
       nil
     end
@@ -993,13 +1005,30 @@ module Railcar
       rebuilt
     end
 
-    # `&:to_s` -> a block whose body calls to_s on its argument.
+    # `&:to_s` -> a block whose body calls to_s on its argument. Binary
+    # operator symbols (`&:+`, `&:*`, ...) need two parameters: Crystal's
+    # `&.+` is unary plus and silently returns the wrong accumulator value
+    # (e.g. `[1, 1].reduce(0, &.+)` returned 0 instead of 2).
+    BINARY_BLOCK_OPERATORS = Set{
+      "+", "-", "*", "/", "%", "**", "&", "|", "^", "<<", ">>",
+      "<", "<=", ">", ">=", "==", "!=", "<=>", "=~", "!~",
+    }
+
     private def shorthand_block(node : Prism::BlockArgumentNode) : Crystal::Block?
       expression = node.expression
       return nil unless expression.is_a?(Prism::SymbolNode)
-      argument = Crystal::Var.new("__arg0")
-      body = Crystal::Call.new(Crystal::Var.new("__arg0"), expression.as(Prism::SymbolNode).value)
-      Crystal::Block.new(args: [argument], body: body.as(Crystal::ASTNode))
+      method_name = expression.as(Prism::SymbolNode).value
+      if BINARY_BLOCK_OPERATORS.includes?(method_name)
+        left = Crystal::Var.new("__arg0")
+        right = Crystal::Var.new("__arg1")
+        body = Crystal::Call.new(left, method_name, [right.as(Crystal::ASTNode)] of Crystal::ASTNode)
+        Crystal::Block.new(args: [Crystal::Var.new("__arg0"), Crystal::Var.new("__arg1")],
+          body: body.as(Crystal::ASTNode))
+      else
+        argument = Crystal::Var.new("__arg0")
+        body = Crystal::Call.new(Crystal::Var.new("__arg0"), method_name)
+        Crystal::Block.new(args: [argument], body: body.as(Crystal::ASTNode))
+      end
     end
 
     # Check if the last argument is a keyword hash (common Rails pattern)
@@ -1609,7 +1638,14 @@ module Railcar
           # collide with a body local that means something.
           name = parameter_name(rest)
           rest_name = name.empty? ? "_rest" : name
-          args << Crystal::Arg.new(rest_name)
+          # Keep the splat parameter as Crystal's Tuple under a private name,
+          # and expose Ruby's Array under the source name as a local. A bare
+          # `super` forwards the method's Crystal parameters, so overwriting
+          # the parameter with an Array used to make `super` try to splat an
+          # Array (Crystal only splats Tuples). The untouched Tuple parameter
+          # also lets `super` forward the original positional arguments and the
+          # named parameters automatically.
+          args << Crystal::Arg.new("__railcar_rest__")
         end
 
         # Crystal's splat parameter is a Tuple and parameters written after
@@ -1617,10 +1653,10 @@ module Railcar
         # positional ones. Keep one rest parameter, turn it into an Array (as
         # Ruby presents it), and peel the post parameters off its end.
         posts = parameters.posts
-        if rest_name && (name = rest_name)
+        if rest_name
           prelude << Crystal::Assign.new(
-            Crystal::Var.new(name),
-            Crystal::Call.new(Crystal::Var.new(name), "to_a"))
+            Crystal::Var.new(rest_name),
+            Crystal::Call.new(Crystal::Var.new("__railcar_rest__"), "to_a"))
         end
         unless posts.empty?
           if name = rest_name

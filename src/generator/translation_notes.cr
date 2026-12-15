@@ -95,6 +95,7 @@ module Railcar
       "AttributeType"                     => "translated to Crystal's property/getter/setter, which declare the instance variable without a type. Crystal must infer that type from an assignment; if the class only assigns it through the setter, add an annotation (e.g. `@name : String?`). Legal but worth reviewing",
       "NilStripped"                       => "the instance variable is not assigned in #initialize, so Crystal infers it nilable; not_nil! was inserted because Ruby raises NoMethodError on the nil path anyway. Review if it can legitimately be nil here -- idiomatic Crystal would assign it in #initialize instead",
       "ArgumentCast"                      => "argument cast to the type the callee declares, because the inferred type was a wider union; Ruby resolves this at runtime, Crystal will raise if the branch is ever taken",
+      "IvarAssignmentCast"                => "cast on an assignment to an annotated instance variable, because the value's inferred union was wider than the declared type; Ruby narrows at runtime, Crystal will raise if the branch is ever taken",
       "DynamicDispatch"                   => "send/__send__/public_send dispatch on a method name that only exists at runtime; Crystal has no equivalent and this will not compile. Fix: replace with a direct call, a case on the name, or a macro. Ruby code that uses this usually needs a hand-written port",
       "RuntimeMetaprogramming"            => "runtime metaprogramming (define_method, instance_variable_get/set, instance_eval/eval, singleton methods) cannot be translated mechanically: Crystal has no runtime code evaluation. The containing method becomes a stub that raises, so the rest of the program still builds. Fix: hand-port; Crystal's `macro method_missing(call)` covers the common Ruby method_missing shape, but string eval has no equivalent",
       "IncompatibleRegex"                 => "the regex was rejected by Crystal's PCRE2 engine but is valid in Ruby's Onigmo; the pattern was emitted as a plain string, so any match against it will fail. Fix: rewrite the pattern for PCRE2, or back it with a Regex built at runtime",
@@ -130,7 +131,7 @@ module Railcar
     # can pin representative kinds.
     SEMANTIC_DIVERGENCE = Set{
       "AndNode", "OrNode", "DynamicSymbol", "StringAppend", "AttributeRead",
-      "NilStripped", "ArgumentCast", "ClassIvar", "RegexDotAllOption",
+      "NilStripped", "ArgumentCast", "IvarAssignmentCast", "ClassIvar", "RegexDotAllOption",
       "IncompatibleRegex", "TopLevelInclude", "DynamicRequire", "Autoload",
       "RequireGuard", "XStringNode", "ProcParameterType", "BlockParameterType",
       "TypeFallback", "MethodMissingMacro", "HoistedDef", "ConditionalType",

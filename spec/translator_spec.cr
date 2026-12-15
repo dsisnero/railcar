@@ -146,13 +146,14 @@ describe Railcar::PrismTranslator do
   describe "splat and post parameters" do
     it "turns the rest parameter into an Array in the body" do
       result = translate("def f(*args)\n  args.inspect\nend")
-      result.should contain "def f(*args)"
-      result.should contain "args = args.to_a"
+      result.should contain "def f(*__railcar_rest__)"
+      result.should contain "args = __railcar_rest__.to_a"
     end
 
     it "peels trailing positional parameters off the rest tuple" do
       result = translate("def f(a, *rest, z)\n  z\nend")
-      result.should contain "def f(a, *rest)"
+      result.should contain "def f(a, *__railcar_rest__)"
+      result.should contain "rest = __railcar_rest__.to_a"
       result.should contain "z = rest.pop"
       result.should_not contain ", z)"
     end
@@ -267,7 +268,9 @@ describe Railcar::PrismTranslator do
     # Ruby's anonymous splat accepts any positional arguments; Crystal's bare
     # `*` is the keyword separator and accepts none, so it needs a name.
     it "names an anonymous rest parameter" do
-      translate("def foo(*)\n  1\nend").should contain "def foo(*_rest)"
+      result = translate("def foo(*)\n  1\nend")
+      result.should contain "def foo(*__railcar_rest__)"
+      result.should contain "_rest = __railcar_rest__.to_a"
     end
 
     it "names an anonymous keyword rest parameter" do
@@ -378,6 +381,36 @@ describe Railcar::PrismTranslator do
       result = translate(ruby)
       result.should contain "private def a"
       result.should contain "private def b"
+    end
+  end
+  describe "block-pass shorthand" do
+    it "uses two parameters for a binary operator symbol" do
+      result = translate("values.reduce(0, &:+)")
+      result.should contain "__arg0 + __arg1"
+      result.should_not contain "&.+"
+    end
+
+    it "keeps one parameter for an ordinary method symbol" do
+      result = translate("values.map(&:to_s)")
+      result.should contain "&.to_s"
+    end
+  end
+
+  describe "method aliases" do
+    it "adds a to_s(io) overload when aliasing a method to to_s" do
+      result = translate("def render\n  \"x\"\nend\nalias to_s render")
+      result.should contain "def to_s(*args)"
+      result.should contain "def to_s(io : IO) : Nil"
+      result.should contain "io << to_s"
+    end
+  end
+
+  describe "forwarding super with a splat" do
+    it "keeps the splat parameter as a Tuple for super while exposing an Array local" do
+      result = translate("def initialize(*args, foo: 1)\n  super\nend")
+      result.should contain "def initialize(*__railcar_rest__, foo = 1)"
+      result.should contain "args = __railcar_rest__.to_a"
+      result.should contain "super"
     end
   end
 end

@@ -149,4 +149,15 @@ describe Railcar::RubyMethods do
     result = ruby_methods(%(format("%%p")))
     result.should contain "%%p"
   end
+  it "lowers utf-8 encode with invalid: :replace to scrubbing" do
+    result = ruby_methods(%(text.encode("utf-8", invalid: :replace)))
+    result.should contain "text.scrub"
+    result.should_not contain "encode"
+  end
+
+  it "does not rename lines when the program defines its own lines method" do
+    result = ruby_methods("def lines\n  []\nend\ncell.lines")
+    result.should contain "cell.lines"
+    result.should_not contain "__lines"
+  end
 end

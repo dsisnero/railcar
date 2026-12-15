@@ -35,6 +35,43 @@ module Railcar
       node
     end
 
+    # Every `[]` read becomes `[]?`, but a user class that defines `[]` does
+    # not automatically get Crystal's nil-returning `[]?` (unlike Hash and
+    # Array). Ruby's `obj[key]` works on that class and returns whatever `[]`
+    # returns, so add a forwarding `[]?` when the class lacks one.
+    def transform(node : Crystal::ClassDef) : Crystal::ASTNode
+      node.body = node.body.transform(self)
+      add_index_fallback(node)
+      node
+    end
+
+    private def add_index_fallback(node : Crystal::ClassDef) : Nil
+      body = node.body
+      return if body.nil?
+      statements = body.is_a?(Crystal::Expressions) ? body.as(Crystal::Expressions).expressions : [body]
+      has_read = false
+      has_safe_read = false
+      statements.each do |statement|
+        next unless statement.is_a?(Crystal::Def)
+        definition = statement.as(Crystal::Def)
+        next unless definition.receiver.nil?
+        has_read = true if definition.name == "[]"
+        has_safe_read = true if definition.name == "[]?"
+      end
+      return if !has_read || has_safe_read
+
+      args = [Crystal::Arg.new("args")] of Crystal::Arg
+      forward = Crystal::Call.new(Crystal::Self.new, "[]", [
+        Crystal::Splat.new(Crystal::Var.new("args")).as(Crystal::ASTNode),
+      ] of Crystal::ASTNode)
+      fallback = Crystal::Def.new("[]?", args, body: forward, splat_index: 0)
+      if body.is_a?(Crystal::Expressions)
+        body.as(Crystal::Expressions).expressions << fallback.as(Crystal::ASTNode)
+      else
+        node.body = Crystal::Expressions.new([body, fallback.as(Crystal::ASTNode)])
+      end
+    end
+
     # An assignment target is not a read. `h[k] ||= v` must keep `[]`, or the
     # result is `h[k]? ||= v`, which does not parse.
     def transform(node : Crystal::OpAssign) : Crystal::ASTNode

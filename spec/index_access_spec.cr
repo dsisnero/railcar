@@ -21,4 +21,15 @@ describe Railcar::IndexAccess do
     source = index_access("values = [1, 2]\nvalues[0]")
     source.should contain "values[0]?"
   end
+  it "adds a forwarding []? to a class that defines []" do
+    source = index_access(<<-RUBY)
+    class Box
+      def [](key)
+        @data[key]
+      end
+    end
+    RUBY
+    source.should contain "def []?(*args)"
+    source.should contain "(self)[*args]"
+  end
 end

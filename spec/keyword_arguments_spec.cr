@@ -21,7 +21,7 @@ describe Railcar::KeywordArguments do
   # `def k(*rest, x:)` -- a translation that compiles and then fails at runtime.
   it "keeps named arguments when a named rest parameter precedes them" do
     source = keywords("def k(*rest, x:)\n  x\nend\nk(1, 2, x: 9)\n")
-    source.should contain "def k(*rest, x)"
+    source.should contain "def k(*__railcar_rest__, x)"
     source.should contain "k(1, 2, x: 9)"
   end
 
@@ -40,5 +40,13 @@ describe Railcar::KeywordArguments do
   it "folds named arguments for a method that takes an options hash" do
     source = keywords("def k(opts)\n  opts\nend\nk(x: 9)\n")
     source.should contain "{:x => 9}"
+  end
+
+  it "accepts pre-scanned keyword definitions from sibling files" do
+    known = Set(String).new
+    known << "initialize"
+    ast = Railcar::PrismTranslator.translate("Separator.new(1, border_type: :top)\n")
+    source = ast.transform(Railcar::KeywordArguments.new(known, true)).to_s
+    source.should contain "Separator.new(1, border_type: :top)"
   end
 end

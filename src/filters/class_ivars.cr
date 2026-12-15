@@ -70,6 +70,20 @@ module Railcar
         Crystal::ClassVar.new("@@#{node.name.lchop('@')}").at(node.location)
       end
 
+      # Forwardable's `delegate ..., to: @x` macro runs in the class body but
+      # expands to instance methods that read the instance variable, so its
+      # target is not class state.
+      def transform(node : Crystal::Call) : Crystal::ASTNode
+        return node if node.name == "delegate"
+        node.obj = node.obj.try(&.transform(self))
+        node.args = node.args.map(&.transform(self).as(Crystal::ASTNode))
+        node.named_args = node.named_args.try(&.map { |na|
+          Crystal::NamedArgument.new(na.name, na.value.transform(self)).as(Crystal::NamedArgument)
+        })
+        node.block = node.block.try(&.transform(self).as(Crystal::Block))
+        node
+      end
+
       def transform(node : Crystal::Def) : Crystal::ASTNode
         # Only singleton methods act on the class object. An instance method's
         # @x is per-object and must stay an instance variable.
