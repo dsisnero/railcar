@@ -31,6 +31,7 @@ require "./filters/nil_stripping"
 require "./filters/unsupported_stubs"
 require "./filters/empty_collection_types"
 require "./filters/apply_observations"
+require "./filters/parameter_types"
 require "./generator/observation_types"
 require "./generator/prelude"
 require "./generator/shims"
@@ -154,6 +155,7 @@ def transpile(source : String, path : String, observations_path : String?,
 
   ast = Railcar::EmptyCollectionTypes.apply(ast, observed_returns)
   ast = ast.transform(Railcar::ArgumentCasts.new)
+  ast = ast.transform(Railcar::ParameterTypes.new)
   ast = ast.transform(Railcar::NilStripping.new)
   ast = ast.transform(Railcar::UnsupportedStubs.new)
 

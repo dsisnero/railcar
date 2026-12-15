@@ -42,6 +42,7 @@ require "../filters/class_ivars"
 require "../filters/proc_literals"
 require "../filters/block_params"
 require "../filters/optional_blocks"
+require "../filters/parameter_types"
 
 # Filter registry. Only filters that can be constructed without configuration
 # are registered here — filters that need controller/model names, view helper
@@ -67,6 +68,7 @@ FILTERS = {
   "ProcLiterals"       => -> { Railcar::ProcLiterals.new.as(Crystal::Transformer) },
   "BlockParams"        => -> { Railcar::BlockParams.new.as(Crystal::Transformer) },
   "OptionalBlocks"     => -> { Railcar::OptionalBlocks.new.as(Crystal::Transformer) },
+  "ParameterTypes"     => -> { Railcar::ParameterTypes.new.as(Crystal::Transformer) },
 } of String => Proc(Crystal::Transformer)
 
 module RailcarAst
