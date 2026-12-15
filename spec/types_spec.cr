@@ -38,6 +38,12 @@ describe Railcar::Types do
     joined.should eq "Hash(Symbol, Int32 | String) | Symbol"
   end
 
+  it "checks whether a declared type covers an inferred alternative" do
+    Railcar::Types.covers?("Int32 | Nil", "Int32").should be_true
+    Railcar::Types.covers?("Int32", "Int32 | Nil").should be_false
+    Railcar::Types.covers?("Array(Int32 | String)", "Array(Int32 | String)").should be_true
+  end
+
   it "bounds deep or huge carried types to unknown" do
     deep = "Array(" * 17 + "Int32" + ")" * 17
     Railcar::Types.bounded(deep).should be_nil

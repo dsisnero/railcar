@@ -33,9 +33,9 @@ describe Railcar::Pipeline do
       "StringAppend",
       "ApplyObservations",
       "AttributeTypes",
-      "EmptyCollectionTypes",
       "ArgumentCasts",
       "ParameterTypes",
+      "EmptyCollectionTypes",
       "NilStripping",
       "UnsupportedStubs",
       "ConditionalArguments",
@@ -50,7 +50,9 @@ describe Railcar::Pipeline do
     by_name["ConstantHoist"].should eq ["RequireGuard"]
     by_name["StringAppend"].should eq ["AttributeReads"]
     by_name["AttributeTypes"].should eq ["ApplyObservations"]
-    by_name["ParameterTypes"].should eq ["ArgumentCasts"]
+    by_name["ArgumentCasts"].should eq ["StructNew", "ApplyObservations", "AttributeTypes"]
+    by_name["ParameterTypes"].should eq ["ArgumentCasts", "ApplyObservations", "AttributeTypes"]
+    by_name["EmptyCollectionTypes"].should eq ["ApplyObservations", "ParameterTypes"]
   end
 
   it "keeps ConditionalArguments last" do

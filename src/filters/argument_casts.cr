@@ -23,6 +23,7 @@
 #   - only positional arguments, and only where a restriction exists
 
 require "compiler/crystal/syntax"
+require "./types"
 require "../generator/translation_notes"
 
 module Railcar
@@ -59,10 +60,17 @@ module Railcar
       # `X.new(...)` and `super(...)` both dispatch to an initialize; neither
       # name has a definition of its own to read.
       implicit_initialize = node.name.in?("new", "super")
-      signature = @signatures[node.name]? ||
-                  (implicit_initialize ? @signatures["initialize"]? : nil)
+      if implicit_initialize
+        # Constructor calls do not name their class in the signature table;
+        # two classes with different initialize signatures make the shared
+        # `initialize` entry ambiguous, so no constructor cast is safe.
+        return node if @ambiguous.includes?("initialize")
+        signature = @signatures["initialize"]?
+      else
+        signature = @signatures[node.name]?
+        return node if @ambiguous.includes?(node.name)
+      end
       return node unless signature
-      return node if @ambiguous.includes?(node.name)
 
       node.args = node.args.map_with_index do |arg, index|
         restriction = signature[index]?
@@ -72,6 +80,14 @@ module Railcar
         # A splat cannot be cast: `(*args).as(T)` is not valid Crystal, and the
         # element type is the compiler's business anyway.
         next arg if arg.is_a?(Crystal::Splat)
+        # An argument whose inferred type already fits the restriction needs no
+        # runtime check; casting every literal at every inferred signature just
+        # adds noise and markers.
+        unless arg.is_a?(Crystal::Path)
+          if actual = Types.infer(arg)
+            next arg if Types.covers?(restriction, actual)
+          end
+        end
 
         note = Notes.record("ArgumentCast", "", 0, 0)
         cast = Crystal::Cast.new(arg, Crystal::Parser.parse(restriction).as(Crystal::ASTNode))

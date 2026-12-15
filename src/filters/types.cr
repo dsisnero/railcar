@@ -103,6 +103,15 @@ module Railcar
       parts.reject(&.empty?)
     end
 
+    # True when every top-level alternative of `actual` is already in
+    # `declared` (for example Int32 is covered by Int32 | Nil). Used to avoid
+    # inserting redundant casts at call sites whose inferred type already fits.
+    def self.covers?(declared : String, actual : String) : Bool
+      declared_parts = split_top_level(declared)
+      actual_parts = split_top_level(actual)
+      actual_parts.all? { |part| declared_parts.includes?(part) }
+    end
+
     # Types carried across inference rounds are bounded so a recursive method
     # cannot grow a type forever. Over the bound is Unknown (no annotation),
     # not a guess.

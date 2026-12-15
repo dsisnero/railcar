@@ -144,20 +144,21 @@ module Railcar
           observations = ctx.observations
           observations ? ast.transform(AttributeTypes.new(observations)) : ast
         }),
-      # Observation restrictions seed collection element types.
-      Pass.new("EmptyCollectionTypes", ["ApplyObservations"],
+      # Gathers signatures from restrictions and defaults added by the
+      # observation/struct passes. Runs before ParameterTypes so inferred
+      # restrictions do not create casts at the call sites they came from.
+      Pass.new("ArgumentCasts", ["StructNew", "ApplyObservations", "AttributeTypes"],
+        ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(ArgumentCasts.new) }),
+      # Infers missing parameter restrictions and returns; must run before the
+      # passes that consume restrictions as evidence.
+      Pass.new("ParameterTypes", ["ArgumentCasts", "ApplyObservations", "AttributeTypes"],
+        ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(ParameterTypes.new) }),
+      # Observation and inferred restrictions seed collection element types.
+      Pass.new("EmptyCollectionTypes", ["ApplyObservations", "ParameterTypes"],
         ->(ast : Crystal::ASTNode, ctx : Context) {
           EmptyCollectionTypes.apply(ast, ctx.observed_returns)
         }),
-      # Gathers signatures from restrictions and defaults added by the
-      # observation/struct passes.
-      Pass.new("ArgumentCasts", ["StructNew", "ApplyObservations", "AttributeTypes"],
-        ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(ArgumentCasts.new) }),
-      # Runs after ArgumentCasts so inferred restrictions do not create casts
-      # at the very call sites they were inferred from.
-      Pass.new("ParameterTypes", ["ArgumentCasts"],
-        ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(ParameterTypes.new) }),
-      Pass.new("NilStripping", ["ParameterTypes"],
+      Pass.new("NilStripping", ["EmptyCollectionTypes"],
         ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(NilStripping.new) }),
       Pass.new("UnsupportedStubs", Array(String).new,
         ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(UnsupportedStubs.new) }),
