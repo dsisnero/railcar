@@ -67,6 +67,94 @@ describe Railcar::ParameterTypes do
     source.should contain "def initialize(value : Int32)"
   end
 
+  it "propagates a helper's harvested return type into a constructor call" do
+    source = parameter_types(<<-RUBY)
+    def make
+      1
+    end
+
+    class Box
+      def initialize(value)
+        @value = value
+      end
+    end
+
+    Box.new(make)
+    RUBY
+    source.should contain "def initialize(value : Int32)"
+  end
+
+  it "resolves instance calls through a local variable's constructor type" do
+    source = parameter_types(<<-RUBY)
+    class Money
+      def initialize(cents)
+        @cents = cents
+      end
+
+      def add(other)
+        @cents + other.cents
+      end
+
+      def cents
+        @cents
+      end
+    end
+
+    a = Money.new(1)
+    b = Money.new(2)
+    a.add(b)
+    RUBY
+    source.should contain "def add(other : Money)"
+  end
+
+  it "harvests instance-variable reader types for chained calls" do
+    source = parameter_types(<<-RUBY)
+    class Box
+      def initialize(value)
+        @value = value
+      end
+
+      def value
+        @value
+      end
+    end
+
+    class Sink
+      def initialize(value)
+        @value = value
+      end
+    end
+
+    box = Box.new(3)
+    Sink.new(box.value)
+    RUBY
+    source.should contain "def initialize(value : Int32)"
+  end
+
+  it "never manufactures Railcar::Any from inference" do
+    source = parameter_types(<<-RUBY)
+    class Box
+      def initialize(value)
+        @value = value
+      end
+    end
+
+    Box.new(mystery)
+    RUBY
+    source.should_not contain "Railcar::Any"
+  end
+
+  it "passes container types through without peeling their element type" do
+    source = parameter_types(<<-RUBY)
+    def each_of(items)
+      items.each { |i| i }
+    end
+
+    each_of([1, 2, 3])
+    RUBY
+    source.should contain "def each_of(items : Array(Int32))"
+  end
+
   it "leaves a parameter alone when no call argument has an inferable type" do
     source = parameter_types(<<-RUBY)
     class Box
