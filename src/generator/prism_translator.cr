@@ -697,7 +697,8 @@ module Railcar
       # Receivers whose type is visible here can be rewritten directly rather
       # than needing a shim: Range#last/#first are #end/#begin, and nil.to_a is
       # an empty array. Parentheses hide the range, so they are looked through.
-      if node.name.in?("last", "first") && (receiver = node.receiver)
+      if node.name.in?("last", "first") && node.arg_nodes.empty? &&
+         node.block.nil? && (receiver = node.receiver)
         range = case receiver
                 when Prism::RangeNode then receiver
                 when Prism::ParenthesesNode

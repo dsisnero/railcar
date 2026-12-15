@@ -39,6 +39,19 @@ describe Railcar::PrismTranslator do
     end
   end
 
+  describe "ranges" do
+    it "maps zero-argument Range#first and #last to begin and end" do
+      translate("(1..5).first").should eq "(1..5).begin"
+      translate("(1..5).last").should eq "(1..5).end"
+    end
+
+    it "keeps arguments on Range#first" do
+      result = translate("(1..Float::INFINITY).first(3)")
+      result.should contain ".first(3)"
+      result.should_not contain ".begin"
+    end
+  end
+
   describe "variables" do
     it "translates local variables" do
       translate("x = 1").should eq "x = 1"
