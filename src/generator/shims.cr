@@ -130,6 +130,105 @@ module Railcar
       end
       CRYSTAL
 
+    # Ruby's String#scan yields matched Strings; Crystal's yields MatchData.
+    STRING_SCAN = <<-CRYSTAL
+      module Railcar
+        def self.__scan(value : String, pattern : Regex) : Array(String)
+          value.scan(pattern).map { |match| match[0] }
+        end
+      end
+      CRYSTAL
+
+    # Ruby's start_with?/end_with? accept multiple prefixes/suffixes.
+    STRING_STARTS_ENDS = <<-CRYSTAL
+      module Railcar
+        def self.__starts_with(value : String, patterns : Array(String)) : Bool
+          patterns.any? { |pattern| value.starts_with?(pattern) }
+        end
+
+        def self.__ends_with(value : String, patterns : Array(String)) : Bool
+          patterns.any? { |pattern| value.ends_with?(pattern) }
+        end
+      end
+      CRYSTAL
+
+    # Ruby's String#swapcase swaps ASCII letter case.
+    STRING_SWAPCASE = <<-CRYSTAL
+      class String
+        def swapcase : String
+          String.build do |io|
+            each_char do |char|
+              io << (char.lowercase? ? char.upcase : char.uppercase? ? char.downcase : char)
+            end
+          end
+        end
+      end
+      CRYSTAL
+
+    # Ruby's String#ord returns the first character's codepoint.
+    STRING_ORD = <<-CRYSTAL
+      class String
+        def ord : Int32
+          raise ArgumentError.new("empty string") if empty?
+          self[0].ord
+        end
+      end
+      CRYSTAL
+
+    # Ruby's String#casecmp/casecmp? compare case-insensitively.
+    STRING_CASECMP = <<-CRYSTAL
+      class String
+        def casecmp(other : String) : Int32
+          downcase <=> other.downcase
+        end
+
+        def casecmp?(other : String) : Bool
+          downcase == other.downcase
+        end
+      end
+      CRYSTAL
+
+    # Ruby's String#sum sums the bytes, starting at an optional initial value.
+    STRING_SUM = <<-CRYSTAL
+      class String
+        def sum(initial : Int32 = 0) : Int32
+          bytes.reduce(initial) { |acc, byte| acc + byte.to_i32 }
+        end
+      end
+      CRYSTAL
+
+    # Ruby's center/ljust/rjust repeat a multi-character pad string to fill the
+    # width; Crystal's versions only accept a single Char.
+    STRING_PADDING = <<-CRYSTAL
+      module Railcar
+        private def self.__pad_chars(pad : String, count : Int32) : String
+          return "" if count <= 0
+          raise ArgumentError.new("zero width padding") if pad.empty?
+          String.build do |io|
+            count.times { |i| io << pad[i % pad.size] }
+          end
+        end
+
+        def self.__center(value : String, width : Int32, pad : String) : String
+          return value if value.size >= width
+          total = width - value.size
+          left = total // 2
+          right = total - left
+          __pad_chars(pad, left) + value + __pad_chars(pad, right)
+        end
+
+        def self.__ljust(value : String, width : Int32, pad : String) : String
+          return value if value.size >= width
+          value + __pad_chars(pad, width - value.size)
+        end
+
+        def self.__rjust(value : String, width : Int32, pad : String) : String
+          return value if value.size >= width
+          __pad_chars(pad, width - value.size) + value
+        end
+      end
+      CRYSTAL
+
     # Ruby's Array#zip pads the shorter side with nil and returns arrays of
     # pairs; Crystal's Enumerable#zip raises on a shorter input and returns
     # tuples.
@@ -191,17 +290,28 @@ module Railcar
     # "Range", so Range#last never fired, and any incidental mention of a word
     # pulled in a shim that was not needed.
     BY_METHOD = {
-      "pack"    => ARRAY_PACK,
-      "then"    => OBJECT_THEN,
-      "fetch"   => HASH_FETCH,
-      "frozen?" => FROZEN,
-      "sort"    => HASH_SORT,
-      "__div"   => DIVISION,
-      "__lines" => STRING_LINES,
-      "__catch" => CATCH_THROW,
-      "__throw" => CATCH_THROW,
-      "__zip"   => ARRAY_ZIP,
-      "__puts"  => PUTS_ARRAY,
+      "pack"          => ARRAY_PACK,
+      "then"          => OBJECT_THEN,
+      "fetch"         => HASH_FETCH,
+      "frozen?"       => FROZEN,
+      "sort"          => HASH_SORT,
+      "__div"         => DIVISION,
+      "__lines"       => STRING_LINES,
+      "__catch"       => CATCH_THROW,
+      "__throw"       => CATCH_THROW,
+      "__zip"         => ARRAY_ZIP,
+      "__puts"        => PUTS_ARRAY,
+      "__scan"        => STRING_SCAN,
+      "__starts_with" => STRING_STARTS_ENDS,
+      "__ends_with"   => STRING_STARTS_ENDS,
+      "swapcase"      => STRING_SWAPCASE,
+      "ord"           => STRING_ORD,
+      "casecmp"       => STRING_CASECMP,
+      "casecmp?"      => STRING_CASECMP,
+      "sum"           => STRING_SUM,
+      "__center"      => STRING_PADDING,
+      "__ljust"       => STRING_PADDING,
+      "__rjust"       => STRING_PADDING,
     }
 
     def self.inject(source : String, ast : Crystal::ASTNode) : String

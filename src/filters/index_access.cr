@@ -58,7 +58,8 @@ module Railcar
                        obj.as(Crystal::Var).name.starts_with?("__pair")
         proc_receiver = obj.is_a?(Crystal::Var) &&
                         @proc_vars.includes?(obj.as(Crystal::Var).name)
-        unless obj.is_a?(Crystal::Path) || destructured || proc_receiver
+        unless obj.is_a?(Crystal::Path) || obj.is_a?(Crystal::Global) ||
+               destructured || proc_receiver
           node.name = "[]?" if node.name == "[]" && node.args.size == 1
         end
       end

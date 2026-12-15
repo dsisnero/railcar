@@ -212,14 +212,22 @@ module Railcar
       integer_result = false
 
       # Ruby's padding methods take a String pad; Crystal takes a Char. A
-      # one-character literal is the only case that can convert.
-      if node.name.in?("center", "ljust", "rjust") && node.args.size == 2 &&
-         (pad = node.args[1]).is_a?(Crystal::StringLiteral) &&
-         pad.as(Crystal::StringLiteral).value.size == 1
-        node.args = [
-          node.args[0],
-          Crystal::CharLiteral.new(pad.as(Crystal::StringLiteral).value[0]).as(Crystal::ASTNode),
-        ]
+      # one-character literal is the only case that can convert; a longer pad
+      # string repeats to fill the width, so route it to a helper.
+      if node.name.in?("center", "ljust", "rjust") && node.obj && node.args.size == 2 &&
+         (pad = node.args[1]).is_a?(Crystal::StringLiteral)
+        pad_value = pad.as(Crystal::StringLiteral).value
+        if pad_value.size == 1
+          node.args = [
+            node.args[0],
+            Crystal::CharLiteral.new(pad_value[0]).as(Crystal::ASTNode),
+          ]
+        else
+          receiver = node.obj.not_nil!
+          node.name = "__#{node.name}"
+          node.obj = Crystal::Path.new(["Railcar"])
+          node.args = [receiver, node.args[0], pad] of Crystal::ASTNode
+        end
       end
 
       # `inject(:+)` passes the operator as a symbol; Crystal's reduce needs a
@@ -374,6 +382,35 @@ module Railcar
       if node.name == "/" && node.obj && node.args.size == 1 &&
          node.named_args.nil? && node.block.nil?
         if rewritten = rewrite_division(node)
+          return rewritten
+        end
+      end
+
+      # Ruby's start_with?/end_with? take any number of prefixes/suffixes;
+      # Crystal's starts_with?/ends_with? take one. Pass the alternatives as
+      # an Array through a helper so the receiver is evaluated once.
+      if node.name.in?("starts_with?", "ends_with?") && (receiver = node.obj) &&
+         node.args.size > 1 && node.block.nil? && node.named_args.nil?
+        helper = node.name == "starts_with?" ? "__starts_with" : "__ends_with"
+        rewritten = Crystal::Call.new(
+          Crystal::Path.new(["Railcar"]), helper,
+          [receiver, Crystal::ArrayLiteral.new(node.args).as(Crystal::ASTNode)] of Crystal::ASTNode)
+        rewritten.location = node.location
+        return rewritten
+      end
+
+      # Ruby's String#scan returns matched Strings, while Crystal returns
+      # Regex::MatchData objects. Rewrite no-capture regex scans to a helper;
+      # capture-group scans have a different result shape and stay on Crystal.
+      if node.name == "scan" && (receiver = node.obj) && node.args.size == 1 &&
+         node.named_args.nil? && node.block.nil?
+        if (regex = node.args[0].as?(Crystal::RegexLiteral)) &&
+           (source = regex.value.as?(Crystal::StringLiteral)) &&
+           !source.value.includes?('(')
+          rewritten = Crystal::Call.new(
+            Crystal::Path.new(["Railcar"]), "__scan",
+            [receiver, regex] of Crystal::ASTNode)
+          rewritten.location = node.location
           return rewritten
         end
       end

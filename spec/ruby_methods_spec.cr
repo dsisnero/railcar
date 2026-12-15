@@ -116,6 +116,20 @@ describe Railcar::RubyMethods do
     ruby_methods("puts [1, 2] + [3]").should contain "Railcar.__puts"
   end
 
+  it "routes no-capture regex scan through the String helper" do
+    ruby_methods(%(s.scan(/w+/))).should contain "Railcar.__scan(s, /w+/)"
+    ruby_methods(%(s.scan(/(a)/))).should contain "s.scan(/(a)/)"
+  end
+
+  it "routes multi-character padding through the padding helpers" do
+    ruby_methods(%("a".center(3, "ab"))).should contain "Railcar.__center(\"a\", 3, \"ab\")"
+  end
+
+  it "routes multi-argument starts_with?/end_with? through helpers" do
+    ruby_methods(%(s.start_with?("a", "b"))).should contain "Railcar.__starts_with(s, [\"a\", \"b\"])"
+    ruby_methods(%(s.end_with?("a", "b"))).should contain "Railcar.__ends_with(s, [\"a\", \"b\"])"
+  end
+
   it "ignores an escaped %% before a literal p" do
     result = ruby_methods(%(format("%%p")))
     result.should contain "%%p"
