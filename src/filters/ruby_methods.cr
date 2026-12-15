@@ -378,6 +378,48 @@ module Railcar
         end
       end
 
+      # Ruby's Array#zip pads shorter inputs with nil and returns Arrays;
+      # Crystal's Enumerable#zip raises and returns Tuples.
+      if node.name == "zip" && (obj = node.obj) && node.args.size == 1 &&
+         node.named_args.nil? && node.block.nil?
+        rewritten = Crystal::Call.new(
+          Crystal::Path.new(["Railcar"]), "__zip",
+          [obj, node.args[0]] of Crystal::ASTNode)
+        rewritten.location = node.location
+        return rewritten
+      end
+
+      # Ruby's Enumerable#partition returns a two-element Array; Crystal returns
+      # a Tuple, whose inspect is `{...}`. Materialize it as an Array.
+      if node.name == "partition" && node.obj && node.args.empty? &&
+         node.named_args.nil? && node.block
+        rewritten = Crystal::Call.new(node, "to_a")
+        rewritten.location = node.location
+        return rewritten
+      end
+
+      # `ary.each_with_index.map { |x, i| ... }` is an eager Array in Ruby;
+      # Crystal's iterator chain is lazy and inspects as an Iterator.
+      if node.name == "map" && node.block && (raw_obj = node.obj)
+        if obj = raw_obj.as?(Crystal::Call)
+          if obj.name == "each_with_index" && obj.args.empty? && obj.block.nil? &&
+             (receiver = obj.obj)
+            node.obj = receiver
+            node.name = "map_with_index"
+          end
+        end
+      end
+
+      # Ruby's puts prints an Array one element per line (recursively); Crystal
+      # prints the array's inspect representation.
+      if node.obj.nil? && node.name == "puts" && node.args.size == 1 &&
+         node.named_args.nil? && node.block.nil?
+        if (type = Types.infer(node.args[0])) && type.starts_with?("Array(")
+          node.obj = Crystal::Path.new(["Railcar"])
+          node.name = "__puts"
+        end
+      end
+
       if integer_result
         result = Crystal::Call.new(node, "to_i")
         result.location = node.location

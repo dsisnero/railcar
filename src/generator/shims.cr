@@ -130,6 +130,34 @@ module Railcar
       end
       CRYSTAL
 
+    # Ruby's Array#zip pads the shorter side with nil and returns arrays of
+    # pairs; Crystal's Enumerable#zip raises on a shorter input and returns
+    # tuples.
+    ARRAY_ZIP = <<-CRYSTAL
+      module Railcar
+        def self.__zip(a : Array(T), b : Array(U)) forall T, U
+          n = {a.size, b.size}.max
+          (0...n).map do |i|
+            [i < a.size ? a[i] : nil, i < b.size ? b[i] : nil]
+          end
+        end
+      end
+      CRYSTAL
+
+    # Ruby's puts prints an Array one element per line recursively; Crystal's
+    # puts prints the array's inspect form.
+    PUTS_ARRAY = <<-CRYSTAL
+      module Railcar
+        def self.__puts(value)
+          if value.is_a?(Array)
+            value.each { |element| __puts(element) }
+          else
+            STDOUT.puts(value)
+          end
+        end
+      end
+      CRYSTAL
+
     # Ruby's String#lines keeps each line's terminator; Crystal's strips it.
     STRING_LINES = <<-CRYSTAL
       class String
@@ -172,6 +200,8 @@ module Railcar
       "__lines" => STRING_LINES,
       "__catch" => CATCH_THROW,
       "__throw" => CATCH_THROW,
+      "__zip"   => ARRAY_ZIP,
+      "__puts"  => PUTS_ARRAY,
     }
 
     def self.inject(source : String, ast : Crystal::ASTNode) : String

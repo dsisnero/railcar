@@ -233,6 +233,13 @@ module Railcar
         # A String operand makes the result a String for these three, and Ruby
         # builds strings with them constantly (`" " * indent`, `"%d" % n`).
         return "String" if operands.any? { |o| infer(o) == "String" }
+        if node.name == "+"
+          types = operands.compact_map { |o| infer(o) }
+          if types.size == operands.size && types.all? { |t| t.starts_with?("Array(") } &&
+             types.uniq.size == 1
+            return types.first
+          end
+        end
         numeric_type(operands)
       when "-", "/", "**"
         operands = [] of Crystal::ASTNode

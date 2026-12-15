@@ -103,6 +103,19 @@ describe Railcar::RubyMethods do
     source.should_not contain "__catch"
   end
 
+  it "routes Array#zip through the nil-padding helper" do
+    ruby_methods("a.zip(b)").should contain "Railcar.__zip(a, b)"
+  end
+
+  it "materializes partition and maps each_with_index eagerly" do
+    ruby_methods("a.partition { |x| x }").should contain "to_a"
+    ruby_methods("a.each_with_index.map { |x, i| x * i }").should contain "map_with_index"
+  end
+
+  it "routes puts on an array literal through the recursive helper" do
+    ruby_methods("puts [1, 2] + [3]").should contain "Railcar.__puts"
+  end
+
   it "ignores an escaped %% before a literal p" do
     result = ruby_methods(%(format("%%p")))
     result.should contain "%%p"
