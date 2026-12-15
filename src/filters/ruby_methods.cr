@@ -242,6 +242,13 @@ module Railcar
       # Range#cover? is Range#includes?.
       node.name = "includes?" if node.name == "cover?"
 
+      # Ruby's String#lines keeps each line's terminator; Crystal's strips it.
+      # Rename our zero-argument form to a shim that preserves Ruby semantics.
+      if node.name == "lines" && node.obj && node.args.empty? &&
+         node.named_args.nil? && node.block.nil?
+        node.name = "__lines"
+      end
+
       # Ruby's sum defaults its accumulator to 0. Crystal's zero-argument sum
       # on an empty splat array (Array(NoReturn)) yields an empty array rather
       # than 0; passing the 0 initial matches Ruby for numeric collections.

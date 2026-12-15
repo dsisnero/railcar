@@ -101,6 +101,15 @@ module Railcar
       end
       CRYSTAL
 
+    # Ruby's String#lines keeps each line's terminator; Crystal's strips it.
+    STRING_LINES = <<-CRYSTAL
+      class String
+        def __lines : Array(String)
+          each_line(chomp: false).to_a
+        end
+      end
+      CRYSTAL
+
     # Ruby's frozen? has no meaning in Crystal, where nothing is frozen.
     FROZEN = <<-CRYSTAL
       abstract struct Value
@@ -131,6 +140,7 @@ module Railcar
       "frozen?" => FROZEN,
       "sort"    => HASH_SORT,
       "__div"   => DIVISION,
+      "__lines" => STRING_LINES,
     }
 
     def self.inject(source : String, ast : Crystal::ASTNode) : String

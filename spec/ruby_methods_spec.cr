@@ -83,6 +83,15 @@ describe Railcar::RubyMethods do
     ruby_methods("3.9.floor").should contain ".floor.to_i"
   end
 
+  it "renames String#lines so line endings are preserved" do
+    ruby_methods("text.lines").should contain ".__lines"
+  end
+
+  it "leaves a call with arguments on lines alone" do
+    ruby_methods("text.lines(\"|\")").should contain ".lines("
+    ruby_methods("text.lines(\"|\")").should_not contain "__lines"
+  end
+
   it "ignores an escaped %% before a literal p" do
     result = ruby_methods(%(format("%%p")))
     result.should contain "%%p"
