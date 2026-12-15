@@ -1,0 +1,8 @@
+{
+  "prefix": "Terminal",
+  "driver": "driver.rb",
+  "observe": "spec_driver.rb",
+  "annotations": "annotations.json",
+  "shims": "shims.cr",
+  "require": "terminal-table"
+}

@@ -65,6 +65,11 @@ census: $(BUILD_DIR)/railcar
 report: $(BUILD_DIR)/railcar
 	ruby tools/corpus.rb report
 
+# Execute one versioned gem port end to end and diff its driver against Ruby.
+GEM ?= terminal-table
+verify: $(BUILD_DIR)/railcar
+	ruby tools/corpus.rb verify $(GEM)
+
 # Transpile every example gem into a mirrored Crystal project tree with
 # `railcar --project` (one .cr per .rb, requires rewritten to relative paths)
 # under build/projects/<gem>/. Covers all gems in tools/corpus.rb: the four
@@ -84,4 +89,4 @@ clean:
 	rm -rf $(BUILD_DIR)
 	rm -rf temp/*
 
-.PHONY: all test conformance conformance-update corpus census report projects format lint clean
+.PHONY: all test conformance conformance-update corpus census report projects verify format lint clean

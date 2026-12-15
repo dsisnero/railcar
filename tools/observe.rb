@@ -65,7 +65,10 @@ abort "driver not found: #{OPTIONS[:driver]}" unless File.exist?(OPTIONS[:driver
 # test framework it is instrumenting, and RSpec installs a top-level `describe`
 # that silently shadowed the original version of this helper.
 def observe_type(value, depth)
-  return nil if value.nil?
+  # Record nil rather than dropping it. A parameter/return that really receives
+  # nil must include Nil in its inferred union, or Crystal rejects the call or
+  # narrows the type to a non-nil value that raises on nil at runtime.
+  return "Nil" if value.nil?
 
   case value
   when Hash
@@ -97,12 +100,109 @@ end
 # Merge two observations into a flat union. Unions must never nest: merging
 # [A, B] with [C, D] has to yield [A, B, C, D], not [[A, B], [C, D]], or the
 # output becomes an arbitrarily deep tree instead of a type.
+# Crystal unions of a class and its subclasses collapse to the virtual base
+# class, but an explicit union of concrete subclasses does not accept the base
+# class itself. Collapse related classes to their nearest common class ancestor
+# (ignoring Object/BasicObject and modules such as Kernel) so a restriction
+# accepts every observed subclass, while unrelated classes stay separate.
+def constant_class(name)
+  name.split("::").reject(&:empty?).reduce(Object) { |mod, part| mod.const_get(part) }
+rescue NameError
+  nil
+end
+
+def common_class(classes)
+  common = classes.map(&:ancestors).reduce { |a, b| a & b }
+  return nil unless common
+  common.find do |candidate|
+    candidate.is_a?(Class) && !%w[Object BasicObject].include?(candidate.name)
+  end
+end
+
+def collapse_class_types(types)
+  return types unless types.all? { |t| t.is_a?(String) && t != "Hash" && t != "Array" }
+  groups = types.map { |t| [t] }
+  changed = true
+  while changed
+    changed = false
+    i = 0
+    while i < groups.size
+      j = i + 1
+      while j < groups.size
+        names = groups[i] + groups[j]
+        classes = names.map { |name| constant_class(name) }
+        if classes.all? && common_class(classes.compact)
+          groups[i] = names
+          groups.delete_at(j)
+          changed = true
+        else
+          j += 1
+        end
+      end
+      i += 1
+    end
+  end
+  groups.flat_map do |group|
+    if group.size == 1
+      group
+    else
+      classes = group.map { |name| constant_class(name) }.compact
+      ancestor = common_class(classes)
+      ancestor ? [ancestor.name] : group
+    end
+  end
+end
+
+# Merge different shapes of the same Array container into one shape whose
+# element types are the union. Ruby arrays are heterogeneous, but Crystal's
+# Array(T) is invariant: a union of Array(A) | Array(B) matches neither
+# Array(Hash(...)) literal, and `Array(Hash(...)).as(Array(A | B))` is rejected
+# outright. Collecting observed elements into one Array(A|B) gives the parameter
+# restriction a single concrete type to match.
+#
+# Hash shapes are left as observed: the key/value union can include containers
+# (Table options carry arrays, hashes and scalars), and collapsing them to a
+# single Hash(K,V) loses the exact generic instance casts rely on.
+def merge_container_types(values)
+  arrays = values.select { |v| v.is_a?(Hash) && v["class"] == "Array" }
+  bare_array = values.include?("Array")
+  return values if arrays.empty? && !bare_array
+
+  others = values.reject do |v|
+    (v.is_a?(Hash) && v["class"] == "Array") || v == "Array"
+  end
+
+  merged = []
+  detailed = arrays.select { |a| a["elements"] }
+  if detailed.empty?
+    merged << "Array"
+  else
+    elements = nil
+    detailed.each do |array|
+      array["elements"].each do |element|
+        elements = elements.nil? ? element : union_types(elements, element)
+      end
+    end
+    merged << if elements
+                { "class" => "Array", "elements" => type_list(elements) }
+              else
+                "Array"
+              end
+  end
+
+  merged + others
+end
+
 def union_types(a, b)
   seen = {}
   (type_list(a) + type_list(b)).each { |t| seen[t.to_s] = t }
   values = seen.values
   return nil if values.empty?
-  values.size == 1 ? values.first : values
+  return values.first if values.size == 1
+  values = merge_container_types(values)
+  return values.first if values.size == 1
+  collapsed = collapse_class_types(values)
+  collapsed.size == 1 ? collapsed.first : collapsed
 end
 
 # {class => {method => {params: {param => {type:, count:}}, returns: {type:, count:}}}}

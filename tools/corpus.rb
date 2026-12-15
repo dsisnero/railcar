@@ -274,10 +274,39 @@ def resolve_constant(name, scope, definitions)
   nil
 end
 
-def project(gem, dir, annotations: nil, shims: nil, drop_requires: [], driver: nil)
+# Methods declared with keyword parameters anywhere in the gem. A per-file
+# translator cannot see a keyword call into a sibling file; scan the tree and
+# pass the result to each emit.
+def keyword_defs_for(dir)
+  methods = []
+  init = false
+  Dir.glob(File.join(dir, "lib", "**", "*.rb")).sort.each do |file|
+    next if File.basename(file).start_with?("._")
+    queue = [Prism.parse(File.read(file)).value]
+    until queue.empty?
+      node = queue.shift
+      if node.is_a?(Prism::DefNode)
+        params = node.parameters
+        if params
+          has_keywords = params.keywords.any? || params.keyword_rest
+          if has_keywords
+            methods << node.name.to_s
+            init = true if node.name == :initialize
+          end
+        end
+      end
+      queue.concat(node.compact_child_nodes)
+    end
+  end
+  { "methods" => methods.uniq, "initialize" => init }
+end
+
+def lib_layout(dir)
   lib = File.join(dir, "lib")
-  files = Dir.glob(File.join(lib, "**", "*.rb")).sort
-  return { gem: gem, files: 0, status: "no lib files" } if files.empty?
+  files = Dir.glob(File.join(lib, "**", "*.rb")).sort.reject do |file|
+    File.basename(file).start_with?("._")
+  end
+  return { lib: lib, rel: [], deps: {} } if files.empty?
 
   rel = files.map { |f| f.sub("#{lib}/", "") }
   # Requires are matched ignoring underscores: builder/xmlmarkup => xml_markup.rb
@@ -308,9 +337,9 @@ def project(gem, dir, annotations: nil, shims: nil, drop_requires: [], driver: n
     references[r] = file_refs
   end
 
-  # A class reopened across files must have its defining file (the one with
-  # the superclass) first in Crystal; reopening a class before its superclass
-  # is known is an error. Ruby does not care because `require` inside a class
+  # A class reopened across files must have its defining file (the one with the
+  # superclass) first in Crystal; reopening a class before its superclass is
+  # known is an error. Ruby does not care because `require` inside a class
   # body runs after the class has been opened, so the defining file's require
   # edge to a reopening file points the wrong way for Crystal -- drop that
   # require edge in favour of the class order.
@@ -341,14 +370,65 @@ def project(gem, dir, annotations: nil, shims: nil, drop_requires: [], driver: n
     deps[r] = edges.uniq
   end
 
+  { lib: lib, rel: rel, deps: deps }
+end
+
+def meaningful_ruby_file?(text)
+  queue = [Prism.parse(text).value]
+  until queue.empty?
+    node = queue.shift
+    case node
+    when Prism::ClassNode, Prism::ModuleNode, Prism::DefNode,
+         Prism::SingletonClassNode, Prism::ConstantWriteNode,
+         Prism::ConstantPathWriteNode
+      return true
+    end
+    queue.concat(node.compact_child_nodes)
+  end
+  false
+end
+
+# One Ruby translation unit made from the gem's files in dependency order.
+# Some per-file knowledge (constructor signatures, keyword parameters, class
+# paths) cannot be shared by separately emitted files; the port workflow uses
+# this combined source so the normal pipeline sees the whole gem at once.
+def combined_ruby_source(dir)
+  layout = lib_layout(dir)
+  return "" if layout[:rel].empty?
+  lib = layout[:lib]
+  order = topsort(layout[:rel], layout[:deps])
+  parts = order.filter_map do |r|
+    text = File.read(File.join(lib, r))
+    next unless meaningful_ruby_file?(text)
+    kept = text.lines.reject do |line|
+      line.strip.match?(/\Arequire\s*[\(\'"]/) ||
+        line.strip.match?(/\Arequire_relative\s*[\(\'"]/) ||
+        line.strip.start_with?("require ", "require_relative ", "require(")
+    end
+    "# source: #{r}\n" + kept.join
+  end
+  parts.join("\n\n") + "\n"
+end
+
+def project(gem, dir, annotations: nil, shims: nil, drop_requires: [], driver: nil)
+  layout = lib_layout(dir)
+  lib = layout[:lib]
+  rel = layout[:rel]
+  deps = layout[:deps]
+  return { gem: gem, files: 0, status: "no lib files" } if rel.empty?
+
   out = File.join(ROOT, "build", "corpus", gem[:name])
   FileUtils.rm_rf(out)
   FileUtils.mkdir_p(out)
 
+  keyword_defs_path = File.join(ROOT, "build", "corpus", "#{gem[:name]}.keywords.json")
+  FileUtils.mkdir_p(File.dirname(keyword_defs_path))
+  File.write(keyword_defs_path, JSON.pretty_generate(keyword_defs_for(dir)))
+
   parts = []
   notes = 0
   topsort(rel, deps).each do |r|
-    emit_args = [RAILCAR, "--emit", File.join(lib, r)]
+    emit_args = [RAILCAR, "--emit", File.join(lib, r), "--keyword-defs", keyword_defs_path]
     emit_args += ["--observations", OBSERVATIONS] if OBSERVATIONS
     annotations_path = annotations || ANNOTATIONS
     emit_args += ["--annotations", annotations_path] if annotations_path
@@ -357,8 +437,12 @@ def project(gem, dir, annotations: nil, shims: nil, drop_requires: [], driver: n
     drop_requires.each do |gone|
       stdout = stdout.lines.reject { |l| l.strip == "require \"#{gone}\"" }.join
     end
+    # Drop only `require "..."` / `require '...'` statements. A line like
+    # `  require_column_widths_recalc` is a method call that happens to start
+    # with the word "require"; rejecting by prefix silently emptied blocks.
+    stdout = stdout.lines.reject { |l| l.strip.match?(/\Arequire\s+["']/) }.join
     notes += stderr.scan(/^  T\d{3}/).size
-    parts << stdout.lines.reject { |l| l.strip.start_with?("require") }.join
+    parts << stdout
   end
 
   # Every emitted file injects the Railcar::Any alias when it needs it, so the
@@ -391,6 +475,121 @@ def project(gem, dir, annotations: nil, shims: nil, drop_requires: [], driver: n
   { gem: gem, files: parts.size, notes: notes,
     status: status.success? ? "COMPILES" : "compile error",
     error: errors.first, error_count: errors.size, log: err }
+end
+
+def combined_project(gem, dir, observations: nil, annotations: nil, post_shims: nil, driver: nil)
+  out = File.join(ROOT, "build", "corpus", gem[:name])
+  FileUtils.rm_rf(out)
+  FileUtils.mkdir_p(out)
+
+  ruby_source = combined_ruby_source(dir)
+  combined_path = File.join(out, "combined.rb")
+  File.write(combined_path, ruby_source)
+
+  emit_args = [RAILCAR, "--emit", combined_path, "--stats"]
+  emit_args += ["--observations", observations] if observations
+  emit_args += ["--annotations", annotations] if annotations
+  stdout, stderr, status = Open3.capture3(*emit_args)
+  unless status.success?
+    return { gem: gem, files: 0, notes: 0, status: "transpile error",
+             error: stderr.lines.first&.strip || "railcar --emit failed",
+             log: stderr, out: out }
+  end
+  notes = stderr.scan(/^  T\d{3}/).size
+
+  parts = [stdout]
+  if post_shims && File.exist?(post_shims)
+    parts << "\n" + File.read(post_shims)
+  end
+  driver_path = driver || DRIVER
+  if driver_path && File.exist?(driver_path)
+    parts << "\n" + File.read(driver_path)
+  end
+
+  src = File.join(out, "amalgamated.cr")
+  File.write(src, parts.join("\n"))
+  File.write(File.join(out, "compile.log"), "")
+  _o, err, build_status = Open3.capture3("crystal", "build", "--no-debug", "-o",
+                                         File.join(out, "app"), src, chdir: out)
+  File.write(File.join(out, "compile.log"), err)
+  errors = err.lines.grep(/Error:/).map(&:strip).uniq
+  { gem: gem, files: 1, notes: notes,
+    status: build_status.success? ? "COMPILES" : "compile error",
+    error: errors.first, error_count: errors.size, log: err, out: out }
+end
+
+def port_info(name)
+  dir = File.join(ROOT, "tools", "ports", name)
+  path = File.join(dir, "port.json")
+  return nil unless File.exist?(path)
+  info = JSON.parse(File.read(path))
+  info["dir"] = dir
+  info
+end
+
+def verify_port(gem)
+  info = port_info(gem[:name])
+  abort "no port config for #{gem[:name]} (expected tools/ports/#{gem[:name]}/port.json)" unless info
+
+  dir = gem_dir(gem)
+  fetch(gem) unless Dir.exist?(dir)
+
+  out_dir = File.join(ROOT, "build", "corpus", gem[:name])
+  FileUtils.mkdir_p(out_dir)
+  observations = File.join(ROOT, "build", "corpus", "#{gem[:name]}.observations.json")
+  if observe = info["observe"]
+    observe_path = File.join(info["dir"], observe)
+    args = ["ruby", File.join(ROOT, "tools", "observe.rb")]
+    args += ["--prefix", info["prefix"]] if info["prefix"]
+    args += ["--driver", observe_path, "--out", observations]
+    out, ok = run(*args)
+    unless ok
+      puts format("%-16s observe failed", gem[:name])
+      puts out.lines.last(20).join
+      return false
+    end
+  end
+
+  annotations = info["annotations"] ? File.join(info["dir"], info["annotations"]) : nil
+  post_shims = info["shims"] ? File.join(info["dir"], info["shims"]) : nil
+  driver = info["driver"] ? File.join(info["dir"], info["driver"]) : nil
+  r = combined_project(gem, dir, observations: observations,
+    annotations: annotations, post_shims: post_shims, driver: driver)
+  if r[:error]
+    puts format("%-16s %3d files  %s", gem[:name], r[:files], r[:status])
+    puts "  #{r[:error]}"
+    puts "  (full log: build/corpus/#{gem[:name]}/)" if r[:log]
+    return false
+  end
+
+  driver_path = driver || File.join(out_dir, "driver.rb")
+  ruby_args = ["ruby"]
+  if req = info["require"]
+    ruby_args += ["-I", File.join(dir, "lib"), "-r", req]
+  end
+  ruby_args << driver_path
+  rb_out, rb_err, rb_status = Open3.capture3(*ruby_args, chdir: ROOT)
+  cr_out, cr_err, cr_status = Open3.capture3(File.join(out_dir, "app"), chdir: out_dir)
+  File.write(File.join(out_dir, "ruby.out"), rb_out)
+  File.write(File.join(out_dir, "crystal.out"), cr_out)
+  File.write(File.join(out_dir, "ruby.err"), rb_err)
+  File.write(File.join(out_dir, "crystal.err"), cr_err)
+
+  puts format("%-16s %3d files  %s  markers=%d", gem[:name], r[:files], r[:status], r[:notes])
+  unless rb_status.success? && cr_status.success?
+    puts "  driver failed: ruby=#{rb_status.exitstatus} crystal=#{cr_status.exitstatus}"
+    puts cr_err.lines.first(10).join unless cr_err.empty?
+    return false
+  end
+  unless rb_out == cr_out
+    puts "  driver: MISMATCH (ruby vs crystal stdout)"
+    diff, _ = Open3.capture2("diff", "-u", File.join(out_dir, "ruby.out"),
+                             File.join(out_dir, "crystal.out"))
+    puts diff.lines.first(40).join
+    return false
+  end
+  puts "  driver: MATCH (#{rb_out.lines.size} lines)"
+  true
 end
 
 command = ARGV[0] || "all"
@@ -682,6 +881,14 @@ def drive(gem, dir, driver: nil, rounds: 20)
   { gem: gem, annotations: annotations, surface: surface, rounds: last_round, error: error }
 end
 
+if command == "verify"
+  all_ok = true
+  selected.each do |gem|
+    all_ok = false unless verify_port(gem)
+  end
+  exit(all_ok ? 0 : 1)
+end
+
 # --- consolidated report -------------------------------------------------
 #
 # Runs both loops over every driver gem and prints one table, so the remaining
@@ -690,7 +897,7 @@ end
 if command == "report"
   rows = []
 
-  GEMS.select { |g| g[:tier] == :driver }.each do |gem|
+  selected.select { |g| g[:tier] == :driver }.each do |gem|
     dir = gem_dir(gem)
     driver_path = File.join(ROOT, "build", "corpus", "#{gem[:name]}.driver.cr")
     FileUtils.mkdir_p(File.dirname(driver_path))

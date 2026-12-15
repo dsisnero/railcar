@@ -1,0 +1,39 @@
+{
+  "Terminal::Table::Separator": {
+    "@prevrow": "Terminal::Table::Row | Nil",
+    "@nextrow": "Terminal::Table::Row | Nil"
+  },
+  "Terminal::Table::Style": {
+    "@border": "Terminal::Table::Border | Nil",
+    "@padding_left": "Int32 | Nil",
+    "@padding_right": "Int32 | Nil",
+    "@margin_left": "String | Nil",
+    "@width": "Int32 | Nil",
+    "@alignment": "Symbol | Nil",
+    "@all_separators": "Bool | Nil"
+  },
+  "Terminal::Table::Border": {
+    "@data": "Hash(Symbol, String) | Hash(Symbol | Nil, String | Nil) | Nil"
+  },
+  "Terminal::Table::Cell": {
+    "@value": "Railcar::Any | Hash(Symbol, Int32 | String | Symbol | Terminal::Table) | Hash(Symbol, Int32 | String | Symbol | Terminal::Table | Nil)",
+    "@alignment": "Symbol | String | Nil",
+    "@colspan": "Int32",
+    "@width": "Int32",
+    "@index": "Int32",
+    "@table": "Terminal::Table",
+    "@lines": "Array(String) | Nil"
+  },
+  "Terminal::Table::Row": {
+    "@cells": "Array(Terminal::Table::Cell)",
+    "@cell_index": "Int32",
+    "@table": "Terminal::Table"
+  },
+  "Terminal::Table": {
+    "@headings": "Array(Terminal::Table::Row)",
+    "@rows": "Array(Terminal::Table::Row)",
+    "@column_widths": "Array(Int32)",
+    "@style": "Terminal::Table::Style | Nil",
+    "@title": "String | Nil"
+  }
+}

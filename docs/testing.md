@@ -59,6 +59,20 @@ make report     # per-gem driver status: what each one needs next
 applies whichever fix that error supports (ivar annotation, type widening, or an
 API stub), then repeats. Its output is the shortest list of what to work on.
 
+### Execute a versioned gem port
+
+```bash
+ruby tools/corpus.rb verify terminal-table
+# or
+make verify GEM=terminal-table
+```
+
+`verify` runs a committed port end to end: fresh-missing fetch, spec
+observations via `tools/observe.rb`, combined translation with versioned
+annotations/shims, compilation, and an exact Ruby vs Crystal driver stdout
+comparison. Port inputs live under `tools/ports/<gem>/`. Full workflow:
+[`gem-porting.md`](gem-porting.md).
+
 **Read the census carefully.** Counts cascade: a marker is recorded for the
 unhandled node *and* for every unmodelled descendant it falls back over, so
 fixing a parent removes several children. When two markers always appear

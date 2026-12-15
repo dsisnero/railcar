@@ -19,6 +19,7 @@ make test         # Crystal spec suite
 make conformance  # Ruby -> Crystal conformance suite
 make report       # per-gem driver status (what each needs next)
 make census       # marker counts per corpus gem
+make verify GEM=terminal-table  # execute a versioned gem port vs Ruby
 make clean        # remove build/ and ./temp/*
 ```
 
@@ -32,6 +33,7 @@ committed.
 - [Development](docs/development.md)
 - [Coding Guidelines](docs/coding-guidelines.md)
 - [Testing](docs/testing.md)
+- [Gem Porting](docs/gem-porting.md)
 - [PR Workflow](docs/pr-workflow.md)
 - [Conformance suite](conformance/README.md)
 
