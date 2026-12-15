@@ -72,9 +72,9 @@ end
 
 module Terminal
   class Table
-    # Hand port of UnicodeBorder#horizontal: the runtime `type.to_s.sub(...).to_sym`
-    # was approximated as a String (T000 DynamicSymbol), which cannot index the
-    # Symbol-keyed border table. Enumerate the finite symbol cases instead.
+    # Narrow UnicodeBorder's border-table lookups to non-nil String arrays.
+    # The generated horizontal now uses the finite-symbol lookup; this shim
+    # keeps the return type non-nil for Separator#render.
     class UnicodeBorder
       def vertical : Array(String)
         [maybeleft(:yw).not_nil!, @data.not_nil![:y]?.not_nil!, mayberight(:ye).not_nil!]

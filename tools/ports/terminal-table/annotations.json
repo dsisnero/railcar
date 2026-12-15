@@ -13,7 +13,7 @@
     "@all_separators": "Bool | Nil"
   },
   "Terminal::Table::Border": {
-    "@data": "Hash(Symbol, String) | Hash(Symbol | Nil, String | Nil) | Nil"
+    "@data": "Hash(Symbol | Nil, String | Nil) | Nil"
   },
   "Terminal::Table::Cell": {
     "@value": "Railcar::Any | Hash(Symbol, Int32 | String | Symbol | Terminal::Table) | Hash(Symbol, Int32 | String | Symbol | Terminal::Table | Nil)",

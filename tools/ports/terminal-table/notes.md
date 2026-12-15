@@ -26,8 +26,9 @@ Target: `terminal-table` v4.1.0 (fresh checkout in `corpus/terminal-table-git`).
   Crystal cannot see through `apply`.
 - `Border` base stubs exist only because Ruby dispatches to subclass methods
   through a base-class-typed field; concrete borders override them.
-- `UnicodeBorder#horizontal` enumerates finite symbol cases instead of using
-  runtime `String#to_sym` (marked `T000 DynamicSymbol` in generated output).
+- `UnicodeBorder#horizontal` is hand-ported to narrow border-table lookups to
+  non-nil `String` values; the generated method now uses the finite-symbol
+  lookup (`T000 DynamicSymbol`) rather than a String approximation.
 - `AsciiBorder`/`UnicodeBorder` `vertical` and `horizontal` return `Array(String)`
   with `not_nil!` because the generated border table access is nilable.
 - `Row#crossings` uses `@cells[0...-1]` directly; `IndexAccess` turns range

@@ -50,6 +50,18 @@ module Railcar
       end
     end
 
+    # Parse a type expression (`Hash(Symbol | Nil, String | Nil) | Nil`).
+    # Plain Crystal::Parser.parse treats a top-level `| Nil` as a method call
+    # on `Hash(...)`, so parse it in type-declaration position and extract the
+    # declared type AST.
+    def self.parse_type(type : String) : Crystal::ASTNode?
+      parsed = Crystal::Parser.parse("x : #{type}")
+      return nil unless parsed.is_a?(Crystal::TypeDeclaration)
+      parsed.as(Crystal::TypeDeclaration).declared_type
+    rescue
+      nil
+    end
+
     MAX_DEPTH =  16
     MAX_NODES = 512
 

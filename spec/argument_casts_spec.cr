@@ -113,4 +113,26 @@ describe Railcar::ArgumentCasts do
     source.should contain "cells << 1"
     source.should_not contain "cells << 1.as(String)"
   end
+  it "routes non-empty hash literals through the runtime hash coercion helper" do
+    ast = Crystal::Parser.parse(<<-CR)
+    def take(options : Hash(Symbol, String | Int32))
+    end
+    take({:name => "Ada"})
+    CR
+    source = ast.transform(Railcar::ArgumentCasts.new).to_s
+    source.should contain "Railcar.__to_hash"
+    source.should contain "Symbol, String | Int32"
+  end
+
+  it "annotates an empty hash literal with the expected key and value types" do
+    ast = Crystal::Parser.parse(<<-CR)
+    def take(options : Hash(Symbol, String | Int32))
+    end
+    take({} of Symbol => Railcar::Any)
+    CR
+    source = ast.transform(Railcar::ArgumentCasts.new).to_s
+    source.should contain "of Symbol =>"
+    source.should contain "String | Int32"
+    source.should_not contain "__to_hash"
+  end
 end

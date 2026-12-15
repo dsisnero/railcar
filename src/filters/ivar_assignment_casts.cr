@@ -18,6 +18,7 @@
 
 require "compiler/crystal/syntax"
 require "../generator/translation_notes"
+require "../generator/prelude"
 require "./types"
 
 module Railcar
@@ -70,6 +71,18 @@ module Railcar
 
     private def cast_value(value : Crystal::ASTNode, type : String) : Crystal::ASTNode
       return value if type == Railcar::Prelude::ANY
+      if (kv = hash_key_value(type, mixed_ok: value.is_a?(Crystal::HashLiteral)))
+        key_node = Crystal::Parser.parse(kv[0]).as(Crystal::ASTNode)
+        value_node = Crystal::Parser.parse(kv[1]).as(Crystal::ASTNode)
+        return value if value.is_a?(Crystal::Call) && value.as(Crystal::Call).name == "__to_hash"
+        note = Notes.record("IvarAssignmentCast", "", 0, 0)
+        coerced = Crystal::Call.new(
+          Crystal::Path.new(["Railcar"]).as(Crystal::ASTNode),
+          "__to_hash",
+          [value, key_node, value_node] of Crystal::ASTNode)
+        Notes.tag(coerced, note)
+        return coerced.as(Crystal::ASTNode)
+      end
       return value if obvious_value?(value)
       if actual = Types.infer(value)
         return value if Types.covers?(type, actual)
@@ -82,6 +95,44 @@ module Railcar
       cast.as(Crystal::ASTNode)
     rescue ex
       value
+    end
+
+    private def hash_key_value(type : String, mixed_ok : Bool = false) : {String, String}?
+      pairs = [] of {String, String}
+      node = Types.parse_type(type)
+      return nil unless node
+      return nil unless mixed_ok || container_only?(node, "Hash")
+      collect_hash_pairs(node, pairs)
+      return nil if pairs.empty?
+      pairs.find { |key, value| key != Railcar::Prelude::ANY && value != Railcar::Prelude::ANY } || pairs.first
+    rescue
+      nil
+    end
+
+    private def container_only?(node : Crystal::ASTNode, kind : String) : Bool
+      members = node.is_a?(Crystal::Union) ? node.as(Crystal::Union).types : [node]
+      members.all? do |member|
+        case member
+        when Crystal::Generic
+          member.name.to_s == kind
+        when Crystal::Path
+          text = member.to_s
+          text == "Nil" || text == Railcar::Prelude::ANY
+        else
+          false
+        end
+      end
+    end
+
+    private def collect_hash_pairs(node : Crystal::ASTNode, result : Array({String, String})) : Nil
+      case node
+      when Crystal::Union
+        node.types.each { |member| collect_hash_pairs(member, result) }
+      when Crystal::Generic
+        if node.name.to_s == "Hash" && node.type_vars.size == 2
+          result << {node.type_vars[0].to_s, node.type_vars[1].to_s}
+        end
+      end
     end
 
     private def obvious_value?(node : Crystal::ASTNode) : Bool

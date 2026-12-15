@@ -25,6 +25,7 @@
 require "compiler/crystal/syntax"
 require "./types"
 require "../generator/translation_notes"
+require "../generator/prelude"
 
 module Railcar
   class ArgumentCasts < Crystal::Transformer
@@ -161,7 +162,7 @@ module Railcar
         # Crystal rejects casts between different Array(T) generic instances,
         # so `[...].as(Array(union))` cannot compile. Set the literal's own
         # element type instead; it then has the callee's exact Array type.
-        if (element = array_element_type(restriction))
+        if (element = array_element_type(restriction, arg.is_a?(Crystal::ArrayLiteral)))
           if arg.is_a?(Crystal::ArrayLiteral)
             arg.as(Crystal::ArrayLiteral).of = Crystal::Parser.parse(element).as(Crystal::ASTNode)
             next arg
@@ -174,6 +175,31 @@ module Railcar
             Crystal::Path.new(["Railcar"]).as(Crystal::ASTNode),
             "__to_array",
             [arg, type_node] of Crystal::ASTNode)
+          note = Notes.record("ArgumentCast", "", 0, 0)
+          Notes.tag(coerced, note)
+          next coerced.as(Crystal::ASTNode)
+        end
+        if arg.is_a?(Crystal::HashLiteral) && (kv = hash_key_value(restriction, mixed_ok: true))
+          key_node = Crystal::Parser.parse(kv[0]).as(Crystal::ASTNode)
+          value_node = Crystal::Parser.parse(kv[1]).as(Crystal::ASTNode)
+          if arg.as(Crystal::HashLiteral).entries.empty?
+            arg.as(Crystal::HashLiteral).of = Crystal::HashLiteral::Entry.new(key_node, value_node)
+            next arg
+          end
+          coerced = Crystal::Call.new(
+            Crystal::Path.new(["Railcar"]).as(Crystal::ASTNode),
+            "__to_hash",
+            [arg, key_node, value_node] of Crystal::ASTNode)
+          note = Notes.record("ArgumentCast", "", 0, 0)
+          Notes.tag(coerced, note)
+          next coerced.as(Crystal::ASTNode)
+        elsif kv = hash_key_value(restriction)
+          key_node = Crystal::Parser.parse(kv[0]).as(Crystal::ASTNode)
+          value_node = Crystal::Parser.parse(kv[1]).as(Crystal::ASTNode)
+          coerced = Crystal::Call.new(
+            Crystal::Path.new(["Railcar"]).as(Crystal::ASTNode),
+            "__to_hash",
+            [arg, key_node, value_node] of Crystal::ASTNode)
           note = Notes.record("ArgumentCast", "", 0, 0)
           Notes.tag(coerced, note)
           next coerced.as(Crystal::ASTNode)
@@ -196,12 +222,33 @@ module Railcar
       node
     end
 
+    # True when every top-level union member is a container of the given kind,
+    # Nil, or Railcar::Any. Mixed unions such as Hash(...) | String can hold
+    # non-container values, so a container-specific coercion would raise on
+    # them instead of preserving the normal union cast path.
+    private def container_only?(node : Crystal::ASTNode, kind : String) : Bool
+      members = node.is_a?(Crystal::Union) ? node.as(Crystal::Union).types : [node]
+      members.all? do |member|
+        case member
+        when Crystal::Generic
+          member.name.to_s == kind
+        when Crystal::Path
+          text = member.to_s
+          text == "Nil" || text == Railcar::Prelude::ANY
+        else
+          false
+        end
+      end
+    end
+
     # Element type(s) of Array(...) members in a type restriction. If the
     # restriction is a union of several Array shapes, their element types are
     # joined into one union (Ruby arrays are heterogeneous).
-    private def array_element_type(restriction : String) : String?
+    private def array_element_type(restriction : String, mixed_ok : Bool = false) : String?
       types = [] of String
-      node = Crystal::Parser.parse(restriction)
+      node = Types.parse_type(restriction)
+      return nil unless node
+      return nil unless mixed_ok || container_only?(node, "Array")
       collect_array_elements(node, types)
       return nil if types.empty?
       non_any = types.reject(&.== Railcar::Prelude::ANY)
@@ -209,6 +256,31 @@ module Railcar
       types.uniq.join(" | ")
     rescue
       nil
+    end
+
+    # Key and value type of a Hash(K, V) member in a restriction. Prefer a
+    # concrete pair over Hash(Symbol, Railcar::Any) when a union contains both.
+    private def hash_key_value(restriction : String, mixed_ok : Bool = false) : {String, String}?
+      pairs = [] of {String, String}
+      node = Types.parse_type(restriction)
+      return nil unless node
+      return nil unless mixed_ok || container_only?(node, "Hash")
+      collect_hash_pairs(node, pairs)
+      return nil if pairs.empty?
+      pairs.find { |key, value| key != Railcar::Prelude::ANY && value != Railcar::Prelude::ANY } || pairs.first
+    rescue
+      nil
+    end
+
+    private def collect_hash_pairs(node : Crystal::ASTNode, result : Array({String, String})) : Nil
+      case node
+      when Crystal::Union
+        node.types.each { |member| collect_hash_pairs(member, result) }
+      when Crystal::Generic
+        if node.name.to_s == "Hash" && node.type_vars.size == 2
+          result << {node.type_vars[0].to_s, node.type_vars[1].to_s}
+        end
+      end
     end
 
     private def collect_array_elements(node : Crystal::ASTNode, result : Array(String)) : Nil

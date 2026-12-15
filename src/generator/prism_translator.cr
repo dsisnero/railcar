@@ -283,12 +283,15 @@ module Railcar
           parts = node.parts.map do |part|
             part.is_a?(Prism::StringNode) ? locate(Crystal::StringLiteral.new(part.as(Prism::StringNode).value), part).as(Crystal::ASTNode) : translate(part)
           end
-          # Crystal symbols are compile-time constants with no runtime
-          # equivalent, so an interpolated symbol cannot be produced. The
-          # interpolated *string* is emitted instead: it is the same text, and
-          # most uses are as hash keys or DSL names where that is enough.
+          # Crystal symbols are compile-time constants. Route the interpolated
+          # text through the runtime lookup over the program's symbol literals;
+          # values outside that set raise rather than silently becoming Strings.
           note = record_note("DynamicSymbol", node)
-          result = locate(Crystal::StringInterpolation.new(parts), node)
+          string = locate(Crystal::StringInterpolation.new(parts), node)
+          result = locate(Crystal::Call.new(
+            Crystal::Path.new(["Railcar"]).as(Crystal::ASTNode),
+            "__to_sym",
+            [string] of Crystal::ASTNode), node)
           Notes.tag(result, note)
           result
         end
@@ -805,15 +808,19 @@ module Railcar
         return locate(Crystal::SymbolLiteral.new(receiver.as(Prism::StringNode).value), node)
       end
 
-      # A runtime Symbol conversion cannot exist in Crystal (symbols are
-      # compile-time constants), so the String value is kept and marked, the
-      # same way an interpolated symbol is.
+      # A runtime Symbol conversion cannot create new symbols in Crystal, but
+      # a lookup over the symbol literals in the program covers the common
+      # case where the value names one of them. Unknown values raise loudly.
       if node.name.in?("to_sym", "intern") && node.arg_nodes.empty? &&
          (receiver = node.receiver)
         converted = translate(receiver)
         note = record_note("DynamicSymbol", node)
-        Notes.tag(converted, note)
-        return converted
+        result = locate(Crystal::Call.new(
+          Crystal::Path.new(["Railcar"]).as(Crystal::ASTNode),
+          "__to_sym",
+          [converted] of Crystal::ASTNode), node)
+        Notes.tag(result, note)
+        return result
       end
 
       if UNARY_LITERAL.includes?(node.name) && node.arg_nodes.empty?

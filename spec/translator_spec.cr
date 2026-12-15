@@ -179,9 +179,10 @@ describe Railcar::PrismTranslator do
       translate(%("rouge".intern)).should eq ":rouge"
     end
 
-    # Crystal has no runtime String#to_sym; the String is kept and marked.
-    it "keeps the string value for a runtime to_sym" do
-      translate("klass_name.downcase.intern").should eq "klass_name.downcase"
+    # Crystal has no runtime String#to_sym; route through the finite-symbol
+    # lookup helper, which raises for values outside the program's literals.
+    it "routes a runtime intern through the finite-symbol helper" do
+      translate("klass_name.downcase.intern").should eq "Railcar.__to_sym(klass_name.downcase)"
     end
   end
 
@@ -190,8 +191,10 @@ describe Railcar::PrismTranslator do
       translate(%(:"dynamic\#{1 + 1}")).should contain ":dynamic2"
     end
 
-    it "keeps the marked string fallback for a runtime interpolated symbol" do
-      translate(%(:"dynamic\#{value}")).should_not contain ":\"dynamic"
+    it "routes a runtime interpolated symbol through the finite-symbol helper" do
+      result = translate(%(:"dynamic\#{value}"))
+      result.should contain "Railcar.__to_sym"
+      result.should contain "dynamic"
     end
   end
 
@@ -411,6 +414,18 @@ describe Railcar::PrismTranslator do
       result.should contain "def initialize(*__railcar_rest__, foo = 1)"
       result.should contain "args = __railcar_rest__.to_a"
       result.should contain "super"
+    end
+  end
+  describe "runtime symbols" do
+    it "routes a non-literal to_sym through the finite-symbol helper" do
+      result = translate("name.to_sym")
+      result.should contain "Railcar.__to_sym(name)"
+    end
+
+    it "routes an interpolated symbol through the finite-symbol helper" do
+      result = translate(%(:"item_\#{n}"))
+      result.should contain "Railcar.__to_sym"
+      result.should contain "item_"
     end
   end
 end

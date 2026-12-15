@@ -358,15 +358,17 @@ module Railcar
       end
       CRYSTAL
 
-    # Convert a Ruby value that is a union of differently-typed Arrays (for
-    # example `Hash#fetch` returning any option value) into one Array(T).
-    # Crystal rejects `.as(Array(T))` between different Array generic
-    # instantiations; rebuilding the array is the safe runtime-checked form.
-    ARRAY_COERCE = <<-CRYSTAL
+    # Convert Ruby container values into the exact Crystal generic type a
+    # callee declares. Crystal rejects `.as(Array(T))` / `.as(Hash(K, V))`
+    # between different generic instantiations, so rebuild the container with
+    # runtime-checked element/key/value casts. Recursive for nested containers.
+    CONTAINER_COERCE = <<-CRYSTAL
       module Railcar
-        def self.__array_element(value, type : T.class) forall T
+        def self.__coerce(value, type : T.class) forall T
           {% if T < Array %}
             __to_array(value, {{ T.type_vars[0] }})
+          {% elsif T < Hash %}
+            __to_hash(value, {{ T.type_vars[0] }}, {{ T.type_vars[1] }})
           {% else %}
             value.as(T)
           {% end %}
@@ -376,10 +378,22 @@ module Railcar
           result = [] of T
           if value.is_a?(Array)
             value.each do |element|
-              result << __array_element(element, T)
+              result << __coerce(element, T)
             end
           else
             raise TypeCastError.new("expected Array, got \#{value.class}")
+          end
+          result
+        end
+
+        def self.__to_hash(value, key_type : K.class, value_type : V.class) : Hash(K, V) forall K, V
+          result = {} of K => V
+          if value.is_a?(Hash)
+            value.each do |key, val|
+              result[__coerce(key, K)] = __coerce(val, V)
+            end
+          else
+            raise TypeCastError.new("expected Hash, got \#{value.class}")
           end
           result
         end
@@ -406,7 +420,8 @@ module Railcar
     # pulled in a shim that was not needed.
     BY_METHOD = {
       "pack"          => ARRAY_PACK,
-      "__to_array"    => ARRAY_COERCE,
+      "__to_array"    => CONTAINER_COERCE,
+      "__to_hash"     => CONTAINER_COERCE,
       "then"          => OBJECT_THEN,
       "fetch"         => HASH_FETCH,
       "frozen?"       => FROZEN,
@@ -439,12 +454,60 @@ module Railcar
 
     def self.inject(source : String, ast : Crystal::ASTNode) : String
       needed = [] of String
-      Names.new(BY_METHOD.keys.to_set).walk(ast).each do |name|
+      wanted = BY_METHOD.keys.to_set
+      wanted << "__to_sym"
+      found = Names.new(wanted).walk(ast)
+      if found.includes?("__to_sym")
+        symbols = SymbolCollector.new.walk(ast)
+        needed << dynamic_symbol_shim(symbols)
+      end
+      found.each do |name|
         shim = BY_METHOD[name]?
         needed << shim if shim && !needed.includes?(shim)
       end
       return source if needed.empty?
       needed.join("\n\n") + "\n" + source
+    end
+
+    def self.dynamic_symbol_shim(symbols : Array(String)) : String
+      lines = ["module Railcar",
+               "  def self.__to_sym(value : String) : Symbol"]
+      if symbols.empty?
+        lines << "    raise ArgumentError.new(\"unknown symbol: \#{value}\")"
+      else
+        lines << "    case value"
+        symbols.uniq.each do |name|
+          string = Crystal::StringLiteral.new(name).to_s
+          symbol = Crystal::SymbolLiteral.new(name).to_s
+          lines << "    when #{string} then #{symbol}"
+        end
+        lines << "    else"
+        lines << "      raise ArgumentError.new(\"unknown symbol: \#{value}\")"
+        lines << "    end"
+      end
+      lines << "  end"
+      lines << "end"
+      lines.join("\n")
+    end
+
+    # Every symbol literal in the program, with Crystal's leading colon
+    # normalized away.
+    class SymbolCollector < Crystal::Visitor
+      getter symbols = [] of String
+
+      def visit(node : Crystal::ASTNode)
+        true
+      end
+
+      def visit(node : Crystal::SymbolLiteral)
+        @symbols << node.value.lchop(':')
+        true
+      end
+
+      def walk(node : Crystal::ASTNode?) : Array(String)
+        node.try(&.accept(self))
+        @symbols
+      end
     end
 
     # Collects the method names actually called anywhere in the program.

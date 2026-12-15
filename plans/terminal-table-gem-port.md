@@ -105,12 +105,17 @@ Implemented and covered by specs:
 
 ### 4. Known gaps / next candidates (not required for terminal-table driver)
 
-- [ ] `Hash` boundary coercion counterpart to `Railcar.__to_array` when
-      invariant `Hash(K,V)` casts are impossible; or construct Hash literals
-      with the exact expected generic type
+- [x] `Hash` boundary coercion counterpart to `Railcar.__to_array`
+      (`Railcar.__to_hash`), including recursive nested-container coercion,
+      HashLiteral handling, annotated ivar Hash assignments, and mixed-union
+      guard so scalar union members are not coerced as hashes
 - [ ] Evaluate `NamedTuple` lowering for statically known option hashes
-- [ ] Dynamic symbols (`to_sym` over finite literal symbol sets) instead of
-      marked String approximation
+      (deferred: heterogeneous Hash(K,V) coercion landed first; revisit when a
+      fixed-shape option-hash lowering is needed)
+- [x] Dynamic symbols: runtime `to_sym`/`intern` and non-constant interpolated
+      symbols lower to `Railcar.__to_sym`, a case lookup over the program's
+      symbol literals; unknown runtime values raise ArgumentError instead of
+      silently being Strings. Added conformance case `300_dynamic_symbols.rb`.
 - [ ] Base-class method stubs / abstract dispatch for Ruby subclass-only
       methods referenced through base type
 - [ ] Index result nilability: avoid breaking chains like `array[range].map`
@@ -142,7 +147,10 @@ Implemented and covered by specs:
   combined-project verify command, docs, and specs are in place. Landed as
   `fc23de3` (translator/runtime support, 492 specs, conformance baseline 21/29)
   and `b124a8a` (gem-port workflow + terminal-table port).
-- Next candidates: Hash boundary coercion counterpart to `__to_array`,
-  evaluating `NamedTuple` lowering for fixed-shape homogeneous option hashes,
-  finite-symbol `to_sym` lowering, base-class method stubs, and nilable index
-  chain handling.
+- 2026-12-15 (follow-up): added runtime Hash coercion (`__to_hash` with
+  recursive `__coerce`), annotated-ivar Hash assignment coercion, a mixed-union
+  guard, and finite-symbol runtime `to_sym`/interpolated-symbol lowering.
+  Gates: make lint; make test 499 examples; conformance 22/30 (up from 21/29,
+  added 300_dynamic_symbols); make verify GEM=terminal-table still matches.
+  Next candidates: NamedTuple lowering for fixed-shape option hashes,
+  base-class method stubs, nilable index chain handling.

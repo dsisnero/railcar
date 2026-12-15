@@ -88,7 +88,9 @@ stdout, and remaining `T000` markers should be listed in `notes.md`.
 Most Ruby arrays and hashes are heterogeneous. The default translation should
 keep them as Crystal `Array(union)` / `Hash(key_union, value_union)` and add
 runtime-checked coercion at boundaries where Crystal's generic invariance makes
-a cast impossible (`Railcar.__to_array` is the first such helper).
+a cast impossible (`Railcar.__to_array` and `Railcar.__to_hash` are the runtime
+helpers; they recurse into nested containers). Mixed unions that also contain
+scalars keep the normal union cast path instead of container coercion.
 
 When a hash is actually homogeneous and every access is by a fixed literal key
 (common for options/keyword hashes), a **`NamedTuple`** is a better future
