@@ -27,6 +27,29 @@ module Railcar
   class RubyMethods < Crystal::Transformer
     @defined_methods = Set(String).new
     @scanned = false
+    @constant_nodes = {} of String => Crystal::ASTNode
+    @constant_capture_cache = {} of String => Bool
+    @constant_captures = {} of String => Bool
+    @@scan_temp : Int32 = 0
+
+    class ConstantCollector < Crystal::Visitor
+      getter nodes = {} of String => Crystal::ASTNode
+
+      def visit(node : Crystal::ASTNode)
+        true
+      end
+
+      def visit(node : Crystal::Assign)
+        target = node.target
+        if target.is_a?(Crystal::Path)
+          path = target.as(Crystal::Path)
+          full = path.names.join("::")
+          @nodes[full] = node.value
+          @nodes[path.names.last] = node.value unless @nodes.has_key?(path.names.last)
+        end
+        true
+      end
+    end
 
     def transform(node : Crystal::Expressions) : Crystal::ASTNode
       unless @scanned
@@ -34,9 +57,110 @@ module Railcar
         finder = DefFinder.new
         node.accept(finder)
         @defined_methods = finder.names
+        collector = ConstantCollector.new
+        node.accept(collector)
+        @constant_nodes = collector.nodes
+        @constant_capture_cache.clear
+        @constant_captures.clear
       end
       node.expressions = node.expressions.map { |e| e.transform(self).as(Crystal::ASTNode) }
       node
+    end
+
+    # Avoid rewriting `.scan(CONSTANT_REGEX)` to the full-match helper when
+    # the regex has capturing groups (Ruby then yields arrays of captures).
+    # Resolve constant regex/string definitions conservatively; unknown or
+    # interpolated-unresolvable sources count as capturing.
+    private def constant_no_captures?(name : String) : Bool
+      if found = @constant_captures[name]?
+        return found
+      end
+      if cached = @constant_capture_cache[name]?
+        return cached
+      end
+      @constant_capture_cache[name] = true
+      value = @constant_nodes[name]?
+      result = value ? !expression_captures?(value) : false
+      @constant_capture_cache[name] = result
+      @constant_captures[name] = result
+      result
+    end
+
+    private def expression_captures?(node : Crystal::ASTNode) : Bool
+      case node
+      when Crystal::RegexLiteral
+        source = node.as(Crystal::RegexLiteral).value
+        source.is_a?(Crystal::StringLiteral) && has_capturing_group?(source.as(Crystal::StringLiteral).value)
+      when Crystal::StringLiteral
+        has_capturing_group?(node.as(Crystal::StringLiteral).value)
+      when Crystal::StringInterpolation
+        node.as(Crystal::StringInterpolation).expressions.any? do |part|
+          case part
+          when Crystal::StringLiteral
+            has_capturing_group?(part.as(Crystal::StringLiteral).value)
+          when Crystal::Path
+            name = part.as(Crystal::Path).names.join("::")
+            last = part.as(Crystal::Path).names.last
+            !(constant_no_captures?(name) || constant_no_captures?(last))
+          else
+            true
+          end
+        end
+      when Crystal::Path
+        name = node.as(Crystal::Path).names.join("::")
+        last = node.as(Crystal::Path).names.last
+        !(constant_no_captures?(name) || constant_no_captures?(last))
+      when Crystal::Call
+        call = node.as(Crystal::Call)
+        if call.name == "new" && call.obj.is_a?(Crystal::Path) &&
+           call.obj.as(Crystal::Path).names.last == "Regex" && call.args.size == 1
+          expression_captures?(call.args[0])
+        else
+          true
+        end
+      else
+        true
+      end
+    end
+
+    private def has_capturing_group?(source : String) : Bool
+      index = 0
+      while index < source.size
+        char = source[index]
+        if char == '\\'
+          index += 2
+          next
+        end
+        if char == '('
+          if index + 1 >= source.size || source[index + 1] != '?'
+            return true
+          end
+          # `(?:`, `(?=`, `(?!`, `(?>`, `(?#`, `(?<=`, `(?<!` are non-capturing;
+          # `(?<name>` and `(?P<name>` are named captures.
+          rest = source[(index + 2)..]
+          unless rest.starts_with?(":") || rest.starts_with?("=") || rest.starts_with?("!") ||
+                 rest.starts_with?(">") || rest.starts_with?("#") ||
+                 rest.starts_with?("<=") || rest.starts_with?("<!")
+            # Inline option groups like `(?i:...)` are non-capturing; a bare
+            # `(?i)` toggles flags; other `(?...)` forms are captures.
+            if rest.starts_with?("i") || rest.starts_with?("m") || rest.starts_with?("x")
+              colon = rest.index(':')
+              close = rest.index(')')
+              if colon && (close.nil? || colon < close)
+                # skip to colon
+              elsif close
+                # flag-only group
+              else
+                return true
+              end
+            else
+              return true
+            end
+          end
+        end
+        index += 1
+      end
+      false
     end
 
     private class DefFinder < Crystal::Visitor
@@ -69,12 +193,17 @@ module Railcar
       # Crystal spells Enumerable#inject as reduce.
       "inject" => "reduce",
       # Aliases Crystal does not define under the Ruby spelling.
-      "detect"   => "find",
-      "collect"  => "map",
-      "find_all" => "select",
-      "key?"     => "has_key?",
-      "member?"  => "includes?",
-      "match?"   => "matches?",
+      "detect"       => "find",
+      "collect"      => "map",
+      "find_all"     => "select",
+      "find_index"   => "index",
+      "exclude_end?" => "excludes_end?",
+      "to_str"       => "to_s",
+      "byteslice"    => "byte_slice",
+      "getbyte"      => "byte_at?",
+      "key?"         => "has_key?",
+      "member?"      => "includes?",
+      "match?"       => "matches?",
       # Ruby returns the first n / skips the first n; Crystal uses different
       # names for the same operations.
       "filter_map" => "compact_map",
@@ -206,6 +335,30 @@ module Railcar
       any? all? none? find detect flat_map each_slice]
 
     def transform(node : Crystal::Call) : Crystal::ASTNode
+      # Crystal has no constant visibility; the declaration is dropped.
+      if node.obj.nil? && node.name == "private_constant" && node.block.nil?
+        Notes.record("PrivateConstant", "", 0, 0)
+        return Crystal::Nop.new.as(Crystal::ASTNode)
+      end
+
+      # Ruby can change method visibility after definition; Crystal's
+      # visibility lives on the Def, so drop the assertion and leave the
+      # method public (internal calls are unchanged).
+      if node.obj.nil? && node.name.in?("private_class_method", "public_class_method",
+           "private_method", "public_method") && node.block.nil?
+        Notes.record("PrivateMethodVisibility", "", 0, 0)
+        return Crystal::Nop.new.as(Crystal::ASTNode)
+      end
+
+      # Crystal has no object freezing, and a method call in a constant
+      # initializer is not a valid constant value. `expr.freeze` returns expr
+      # in Ruby; drop the call (the FROZEN shim still provides Object#freeze
+      # for explicit `super` calls in Ruby-defined freeze overrides).
+      if node.name == "freeze" && node.args.empty? && node.named_args.nil? &&
+         node.block.nil? && (obj = node.obj)
+        return obj.transform(self).as(Crystal::ASTNode)
+      end
+
       # Ruby's Float#round/ceil/floor return Integers when no digits argument
       # is given; Crystal's return Float64. Remember to convert the result after
       # the call has been rewritten and its children transformed.
@@ -456,10 +609,39 @@ module Railcar
       end
 
       if node.obj.nil? && (conversion = CONVERSIONS[node.name]?) &&
-         node.args.size == 1 && node.block.nil?
+         node.block.nil? &&
+         (node.args.size == 1 || (node.name == "Integer" && node.args.size == 2))
         argument = node.args[0].transform(self).as(Crystal::ASTNode)
-        rewritten = Crystal::Call.new(argument, conversion)
+        # Ruby's Integer(str, base) maps directly to Crystal's String#to_i(base).
+        rest = node.args[1..].map(&.transform(self).as(Crystal::ASTNode))
+        rewritten = Crystal::Call.new(argument, conversion, rest)
         rewritten.location = node.location
+        return rewritten
+      end
+
+      # Ruby's Set.new has no element type; Crystal's Set(T) needs one. The
+      # observed-union type preserves every value kind at the cost of erasing
+      # the element type in method signatures over the set.
+      if node.name == "new" && node.block.nil? &&
+         (obj = node.obj).is_a?(Crystal::Path) && obj.as(Crystal::Path).names == ["Set"]
+        node.obj = Crystal::Generic.new(
+          Crystal::Path.new("Set"),
+          [Crystal::Path.new(["Railcar", "Any"]).as(Crystal::ASTNode)] of Crystal::ASTNode)
+        note = Notes.record("CollectionTypeFallback", "", 0, 0)
+        Notes.tag(node, note)
+      end
+
+      # Ruby parses `BigDecimal(x)` (and similar Kernel-style constructors)
+      # as a bare method call; Crystal parses a capitalised name as a type and
+      # rejects the parenthesis form. Construct the value instead, and mark
+      # it since a Ruby method with an uppercase name would not be called.
+      if node.obj.nil? && node.block.nil? && !node.args.empty? &&
+         (name = node.name) && ('A'..'Z').includes?(name[0])
+        args = node.args.map(&.transform(self).as(Crystal::ASTNode))
+        rewritten = Crystal::Call.new(Crystal::Path.new(name), "new", args)
+        rewritten.location = node.location
+        note = Notes.record("CapitalizedCall", "", 0, 0)
+        Notes.tag(rewritten, note)
         return rewritten
       end
 
@@ -472,11 +654,15 @@ module Railcar
         return obj.transform(self).as(Crystal::ASTNode)
       end
 
-      # Ruby's `raise(SomeError, "message")` takes a class and a message;
-      # Crystal's raise takes one argument, so the exception is constructed.
-      if node.name == "raise" && node.obj.nil? && node.args.size == 2 &&
+      # Ruby's `raise(SomeError)` / `raise(SomeError, "message")` takes an
+      # exception class, while Crystal's raise takes an exception instance.
+      if node.name == "raise" && node.obj.nil? &&
          node.args[0].is_a?(Crystal::Path)
-        node.args = [Crystal::Call.new(node.args[0], "new", [node.args[1]]).as(Crystal::ASTNode)]
+        if node.args.size == 1
+          node.args = [Crystal::Call.new(node.args[0], "new").as(Crystal::ASTNode)]
+        elsif node.args.size == 2
+          node.args = [Crystal::Call.new(node.args[0], "new", [node.args[1]]).as(Crystal::ASTNode)]
+        end
       end
 
       node.obj = node.obj.try(&.transform(self))
@@ -494,6 +680,21 @@ module Railcar
         Crystal::NamedArgument.new(na.name, na.value.transform(self)).as(Crystal::NamedArgument)
       })
       node.block = node.block.try(&.transform(self).as(Crystal::Block))
+
+      # Ruby's instance_of? tests exact class identity. Crystal has no
+      # instance_of?; emit is_a? so the compiler narrows the branch's type,
+      # accepting the subclass divergence and marking it.
+      if node.name == "instance_of?" && (obj = node.obj) && node.args.size == 1 &&
+         node.named_args.nil? && node.block.nil?
+        rewritten = Crystal::Call.new(obj, "is_a?",
+          [node.args[0]] of Crystal::ASTNode)
+        rewritten.location = node.location
+        loc = node.location
+        note = Notes.record("InstanceOf", loc.try(&.filename).try(&.to_s) || "",
+          loc.try(&.line_number) || 0, loc.try(&.column_number) || 0)
+        Notes.tag(rewritten, note)
+        return rewritten
+      end
 
       if node.name == "/" && node.obj && node.args.size == 1 &&
          node.named_args.nil? && node.block.nil?
@@ -553,19 +754,87 @@ module Railcar
         return rewritten
       end
 
-      # Ruby's String#scan returns matched Strings, while Crystal returns
-      # Regex::MatchData objects. Rewrite no-capture regex scans to a helper;
-      # capture-group scans have a different result shape and stay on Crystal.
+      # Ruby's String#scan returns matched Strings (or arrays of captures), and
+      # yields captures as separate block parameters, while Crystal returns/yields
+      # Regex::MatchData. Rewrite to helpers matching Ruby's result/yield shape.
       if node.name == "scan" && (receiver = node.obj) && node.args.size == 1 &&
-         node.named_args.nil? && node.block.nil?
-        if (regex = node.args[0].as?(Crystal::RegexLiteral)) &&
-           (source = regex.value.as?(Crystal::StringLiteral)) &&
-           !source.value.includes?('(')
-          rewritten = Crystal::Call.new(
-            Crystal::Path.new(["Railcar"]), "__scan",
-            [receiver, regex] of Crystal::ASTNode)
+         node.named_args.nil?
+        pattern_arg = node.args[0]
+        if block = node.block.as?(Crystal::Block)
+          transformed_receiver = receiver.transform(self).as(Crystal::ASTNode)
+          transformed_pattern = pattern_arg.transform(self).as(Crystal::ASTNode)
+          @@scan_temp += 1
+          match_var = Crystal::Var.new("__railcar_match#{@@scan_temp}")
+          offset_var = Crystal::Var.new("__railcar_offset#{@@scan_temp}")
+          prelude = [] of Crystal::ASTNode
+          size_call = Crystal::Call.new(match_var.clone, "size")
+          offset_value = Crystal::If.new(
+            Crystal::Call.new(size_call, ">", [Crystal::NumberLiteral.new("1").as(Crystal::ASTNode)]),
+            Crystal::NumberLiteral.new("1"), Crystal::NumberLiteral.new("0"))
+          prelude << Crystal::Assign.new(offset_var.clone, offset_value).as(Crystal::ASTNode)
+          inner_body = block.body
+          block.args.each_with_index do |arg, index|
+            next if arg.name.empty?
+            index_expr = Crystal::Call.new(offset_var.clone, "+",
+              [Crystal::NumberLiteral.new(index.to_s).as(Crystal::ASTNode)])
+            capture = Crystal::Call.new(match_var.clone, "[]",
+              [index_expr.as(Crystal::ASTNode)] of Crystal::ASTNode)
+            prelude << Crystal::Assign.new(Crystal::Var.new(arg.name), capture).as(Crystal::ASTNode)
+          end
+          inner_body = inner_body.transform(self).as(Crystal::ASTNode)
+          statements = if existing = inner_body.as?(Crystal::Expressions)
+                         prelude + existing.expressions
+                       else
+                         prelude + [inner_body]
+                       end
+          new_block = Crystal::Block.new(args: [match_var], body: Crystal::Expressions.new(statements))
+          new_block.location = block.location
+          rewritten = Crystal::Call.new(transformed_receiver, "scan",
+            [transformed_pattern] of Crystal::ASTNode, block: new_block)
           rewritten.location = node.location
           return rewritten
+        end
+        if node.block.nil?
+          safe_scan = case pattern_arg
+                      when Crystal::RegexLiteral
+                        regex = pattern_arg.as(Crystal::RegexLiteral)
+                        if source = regex.value.as?(Crystal::StringLiteral)
+                          !has_capturing_group?(source.value)
+                        else
+                          false
+                        end
+                      when Crystal::Path
+                        path = pattern_arg.as(Crystal::Path)
+                        constant_no_captures?(path.names.join("::")) ||
+                          constant_no_captures?(path.names.last)
+                      else
+                        false
+                      end
+          helper = if safe_scan
+                     "__scan"
+                   else
+                     captures = case pattern_arg
+                                when Crystal::RegexLiteral
+                                  regex = pattern_arg.as(Crystal::RegexLiteral)
+                                  source = regex.value.as?(Crystal::StringLiteral)
+                                  source ? has_capturing_group?(source.value) : false
+                                when Crystal::Path
+                                  path = pattern_arg.as(Crystal::Path)
+                                  @constant_nodes.has_key?(path.names.join("::")) ||
+                                    @constant_nodes.has_key?(path.names.last)
+                                else
+                                  false
+                                end
+                     captures ? "__scan_captures" : nil
+                   end
+          if helper
+            rewritten = Crystal::Call.new(
+              Crystal::Path.new(["Railcar"]), helper,
+              [receiver.transform(self).as(Crystal::ASTNode),
+               pattern_arg.transform(self).as(Crystal::ASTNode)] of Crystal::ASTNode)
+            rewritten.location = node.location
+            return rewritten
+          end
         end
       end
 

@@ -899,6 +899,108 @@ def drive(gem, dir, driver: nil, rounds: 20)
   { gem: gem, annotations: annotations, surface: surface, rounds: last_round, error: error }
 end
 
+if command == "port-init"
+  abort "usage: ruby tools/corpus.rb port-init <gem>" unless only
+  selected.each do |gem|
+    dir = File.join(ROOT, "tools", "ports", gem[:name])
+    source_dir = gem_dir(gem)
+    source_dir = fetch(gem) unless Dir.exist?(source_dir)
+    FileUtils.mkdir_p(dir)
+
+    driver_path = File.join(dir, "driver.rb")
+    unless File.exist?(driver_path)
+      driver = DRIVERS[gem[:name]]
+      abort "no DRIVERS entry for #{gem[:name]}; add one in tools/corpus.rb first" unless driver
+      File.write(driver_path, driver)
+    end
+
+    prefix = begin
+      script = DRIVERS[gem[:name]].to_s
+      if match = script.match(/\b([A-Z][A-Za-z0-9_]*)(?:::|\b)/)
+        match[1]
+      else
+        gem[:name].split(/[-_]/).map(&:capitalize).join
+      end
+    end
+
+    port_path = File.join(dir, "port.json")
+    unless File.exist?(port_path)
+      File.write(port_path, JSON.pretty_generate({
+        "prefix" => prefix,
+        "require" => gem[:name],
+      }) + "\n")
+    end
+
+    spec_driver_path = File.join(dir, "spec_driver.rb")
+    unless File.exist?(spec_driver_path)
+      gem_name = File.basename(source_dir)
+      if Dir.exist?(File.join(source_dir, "spec"))
+        File.write(spec_driver_path, <<~RUBY)
+          # Runs the gem's RSpec suite under tools/observe.rb.
+          root = File.expand_path("../../..", __dir__)
+          gem_root = File.join(root, "corpus", "#{gem_name}")
+          $LOAD_PATH.unshift File.join(gem_root, "lib")
+          $LOAD_PATH.unshift File.join(gem_root, "spec")
+          require "rspec/core"
+          Dir.chdir(gem_root) do
+            exit RSpec::Core::Runner.run(["spec"], err = $stderr, out = $stdout)
+          end
+        RUBY
+      elsif Dir.exist?(File.join(source_dir, "test")) &&
+            File.exist?(File.join(source_dir, "test", "test_helper.rb"))
+        File.write(spec_driver_path, <<~RUBY)
+          # Runs the gem's Minitest suite synchronously under tools/observe.rb.
+          root = File.expand_path("../../..", __dir__)
+          gem_root = File.join(root, "corpus", "#{gem_name}")
+          $LOAD_PATH.unshift File.join(gem_root, "lib")
+          $LOAD_PATH.unshift File.join(gem_root, "test")
+
+          require "minitest"
+          module Minitest
+            def self.autorun
+            end
+          end
+
+          Dir.chdir(gem_root) do
+            require "test_helper"
+            Dir.glob("test/{integration,unit}/**/*_test.rb").sort.each do |file|
+              begin
+                require File.expand_path(file)
+              rescue LoadError => error
+                warn "skip \#{file}: \#{error.message}"
+              end
+            end
+            exit(Minitest.run(["--seed", "1"]))
+          end
+        RUBY
+      end
+    end
+
+    notes_path = File.join(dir, "notes.md")
+    unless File.exist?(notes_path)
+      File.write(notes_path, <<~MARKDOWN)
+        # #{gem[:name]} port notes
+
+        Target: `#{gem[:name]}` #{gem[:version]} (source in `corpus/#{File.basename(source_dir)}`).
+
+        ## Inputs
+
+        - `driver.rb`: deterministic stdout oracle run under Ruby and Crystal.
+        - `spec_driver.rb`: runs the gem's tests under `tools/observe.rb`.
+        - `annotations.json`: ivar types supplied by compiler/observation evidence.
+        - `shims.cr`: documented hand ports appended after translated classes.
+
+        ## Hand ports and approximations
+
+        Document every shim and remaining marker here as the port progresses.
+      MARKDOWN
+    end
+
+    puts format("%-16s port scaffold -> %s", gem[:name], dir.sub("#{ROOT}/", ""))
+  end
+  exit 0
+end
+
 if command == "port"
   selected.each do |gem|
     info = port_info(gem[:name])

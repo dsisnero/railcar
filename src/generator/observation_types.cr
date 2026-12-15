@@ -65,17 +65,19 @@ module Railcar
           returns = data.as_h["returns"]?.try(&.as_h?)
 
           if returns
-            if type = crystal_type(returns["type"])
-              existing = @returns[method_name]?
-              @returns[method_name] = existing ? merge(method_name, existing, type) : type
+            if raw_type = returns["type"]?
+              if type = crystal_type(raw_type)
+                existing = @returns[method_name]?
+                @returns[method_name] = existing ? merge(method_name, existing, type) : type
+              end
             end
           end
 
           next unless params
           converted = {} of String => String
           params.each do |param_name, info|
-            next unless info.as_h.has_key?("type")
-            if type = crystal_type(info.as_h["type"])
+            next unless raw_type = info.as_h["type"]?
+            if type = crystal_type(raw_type)
               converted[param_name] = type
             end
           end
@@ -141,6 +143,22 @@ module Railcar
           return nil unless elements = hash["elements"]?.try(&.as_a?)
           inner = union(elements.compact_map { |e| crystal_type(e) })
           return inner ? "Array(#{inner})" : nil
+        when "Set"
+          return nil unless elements = hash["elements"]?.try(&.as_a?)
+          inner = union(elements.compact_map { |e| crystal_type(e) })
+          return nil unless inner
+          type = "Set(#{inner})"
+          @observed_classes << type
+          return type
+        when "Range"
+          return nil unless begin_node = hash["begin"]?
+          return nil unless end_node = hash["end"]?
+          begin_type = crystal_type(begin_node)
+          end_type = crystal_type(end_node)
+          return nil unless begin_type && end_type
+          type = "Range(#{begin_type}, #{end_type})"
+          @observed_classes << type
+          return type
         else
           return nil
         end
@@ -156,7 +174,17 @@ module Railcar
     def container_union(items : Array(JSON::Any)) : String?
       hashes = items.select { |i| i.as_h?.try { |h| h["class"]?.try(&.as_s?) == "Hash" } }
       arrays = items.select { |i| i.as_h?.try { |h| h["class"]?.try(&.as_s?) == "Array" } }
-      others = items - hashes - arrays
+      sets = items.select { |i| i.as_h?.try { |h| h["class"]?.try(&.as_s?) == "Set" } }
+      others = items - hashes - arrays - sets
+      # An observation of just an empty `{}`/`[]` produced the bare "Hash"/
+      # "Array" marker, which has no key/element evidence. When the same
+      # parameter also received a concrete container shape, adding a separate
+      # Hash(Symbol, Any) union member only breaks callers with invariant Hash
+      # arguments; the concrete shape already describes the container.
+      others = others.reject do |item|
+        text = item.as_s?
+        (text == "Hash" && !hashes.empty?) || (text == "Array" && !arrays.empty?)
+      end
 
       parts = [] of String
 
@@ -186,6 +214,17 @@ module Railcar
         end
         inner = union(elements)
         parts << "Array(#{inner})" if inner
+      end
+
+      unless sets.empty?
+        elements = [] of String
+        sets.each do |s|
+          (s.as_h["elements"]?.try(&.as_a?) || ([] of JSON::Any)).each do |e|
+            crystal_type(e).try { |t| elements << t }
+          end
+        end
+        inner = union(elements)
+        parts << "Set(#{inner})" if inner
       end
 
       others.each { |o| crystal_type(o).try { |t| parts << t } }
@@ -228,10 +267,16 @@ module Railcar
       "NilClass"   => "Nil",
     }
 
+    # Ruby classes whose Crystal spellings are generic and cannot be used bare
+    # in a union. Range and Set are observed with their element shapes; older
+    # observation files that only recorded the class name drop the evidence
+    # rather than producing an invalid `Range(B, E)` union member.
+    BARE_GENERICS = Set{"Hash", "Array", "Range", "Set", "Enumerator",
+                        "MatchData", "Proc", "Method", "UnboundMethod", "Numeric"}
+
     private def scalar_type(name : String) : String?
       return SCALARS[name]? if SCALARS.has_key?(name)
-      # Depth-limited containers have no Crystal spelling; drop them.
-      return nil if name == "Hash" || name == "Array"
+      return nil if BARE_GENERICS.includes?(name)
       @observed_classes << name
       name
     end

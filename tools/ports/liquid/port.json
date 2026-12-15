@@ -1,0 +1,6 @@
+{
+  "prefix": "Liquid",
+  "require": "liquid",
+  "driver": "driver.rb",
+  "observe": "spec_driver.rb"
+}

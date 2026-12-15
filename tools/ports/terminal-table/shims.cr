@@ -1,4 +1,3 @@
-
 # --- terminal-table hand-port shims ---
 # External gem: unicode-display_width. Counts grapheme code points as width 1;
 # wide/combining characters need a richer width table for full parity.
@@ -95,10 +94,10 @@ module Terminal
                     :heavy, :heavy_dash, :heavy_dot3, :heavy_dot4,
                     :bold, :bold_dash, :bold_dot3, :bold_dot4
                  xref = case type
-                        when :thick, :heavy, :bold                     then :bx
-                        when :thick_dash, :heavy_dash, :bold_dash      then :bx_dash
-                        when :thick_dot3, :heavy_dot3, :bold_dot3      then :bx_dot3
-                        else                                                :bx_dot4
+                        when :thick, :heavy, :bold                then :bx
+                        when :thick_dash, :heavy_dash, :bold_dash then :bx_dash
+                        when :thick_dot3, :heavy_dot3, :bold_dot3 then :bx_dot3
+                        else                                           :bx_dot4
                         end
                  [:bw, xref, :bi, :be, :bd, :bu]
                when :dash, :dot3, :dot4

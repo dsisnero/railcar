@@ -35,11 +35,76 @@ module Railcar
     @class_paths = [] of Array(String)
     @scanned = false
     @suffix_stack = [] of Hash(String, String)
+    @sent_names = Set(String).new
+    @prepared = false
 
     def transform(node : Crystal::Expressions) : Crystal::ASTNode
+      unless @prepared
+        @prepared = true
+        scan_classes(node)
+        collect_sent_names(node)
+        unless @sent_names.empty?
+          node = ExposeSentMethods.new(@sent_names).transform(node).as(Crystal::Expressions)
+        end
+      end
       scan_classes(node)
       node.expressions = node.expressions.map { |e| e.transform(self).as(Crystal::ASTNode) }
       node
+    end
+
+    # Ruby's `send(:private_method)` can call a private method; once lowered to
+    # a direct call Crystal rejects the explicit receiver. Collect the names
+    # sent literally so their definitions can be made public.
+    private def collect_sent_names(node : Crystal::ASTNode) : Nil
+      finder = LiteralSendNames.new(@sent_names)
+      node.accept(finder)
+    end
+
+    private class LiteralSendNames < Crystal::Visitor
+      def initialize(@names : Set(String))
+      end
+
+      def visit(node : Crystal::ASTNode)
+        true
+      end
+
+      def visit(node : Crystal::Call)
+        if DYNAMIC_NAMES.includes?(node.name) && !node.args.empty?
+          first = node.args[0]
+          case first
+          when Crystal::SymbolLiteral
+            @names << first.value.lchop(':')
+          when Crystal::StringLiteral
+            @names << first.value
+          end
+        end
+        true
+      end
+    end
+
+    private class ExposeSentMethods < Crystal::Transformer
+      def initialize(@names : Set(String))
+      end
+
+      def transform(node : Crystal::VisibilityModifier) : Crystal::ASTNode
+        if node.modifier != Crystal::Visibility::Public && (definition = node.exp).is_a?(Crystal::Def) &&
+           @names.includes?(definition.as(Crystal::Def).name)
+          def_node = definition.as(Crystal::Def)
+          def_node.visibility = Crystal::Visibility::Public
+          loc = def_node.location
+          note = Notes.record("PrivateSend", loc.try(&.filename).try(&.to_s) || "",
+            loc.try(&.line_number) || 0, loc.try(&.column_number) || 0)
+          Notes.tag(def_node, note)
+          return def_node
+        end
+        node.exp = node.exp.transform(self).as(Crystal::ASTNode)
+        node
+      end
+
+      def transform(node : Crystal::Expressions) : Crystal::ASTNode
+        node.expressions = node.expressions.map { |e| e.transform(self).as(Crystal::ASTNode) }
+        node
+      end
     end
 
     def transform(node : Crystal::ClassDef) : Crystal::ASTNode

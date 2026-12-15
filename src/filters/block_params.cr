@@ -69,16 +69,23 @@ module Railcar
 
     private def resolve_types(method_name : String, block_name : String,
                               body : Crystal::ASTNode) : Array(String)
+      site_types : Array(String)? = nil
       if sites = @calls[method_name]?
-        unless sites.empty?
-          normalised = sites.map { |types| types.map { |t| t || "ANY" } }
-          # Use the call-site shape when every literal block agrees. A method
-          # with different block shapes at different sites needs overloads;
-          # fall back to Any rather than pick one and miscompile the other.
-          if normalised.all? { |types| types == normalised.first } &&
-             normalised.first.any? { |type| type != "ANY" }
-            return normalised.first
+        # Method names collide across classes in a whole-gem translation, so
+        # use the most common literal-block arity and keep each position only
+        # when the sites agree on its type. Arity is evidence even when the
+        # types are unknown: Crystal enforces the captured block's input count.
+        shapes = sites.reject(&.empty?)
+        unless shapes.empty?
+          grouped = {} of Int32 => Array(Array(String?))
+          shapes.each { |types| (grouped[types.size] ||= [] of Array(String?)) << types }
+          best_size, best_shapes = grouped.max_by { |_size, list| list.size }
+          types = (0...best_size).map do |index|
+            candidates = best_shapes.map { |shape| shape[index]? || "ANY" }.uniq
+            candidates.size == 1 ? candidates.first.not_nil! : "ANY"
           end
+          site_types = types
+          return types unless types.all? { |type| type == "ANY" }
         end
       end
 
@@ -87,6 +94,7 @@ module Railcar
       if types = finder.types
         return types
       end
+      return site_types if site_types
 
       # No evidence for the arity either; assume a single parameter of Any.
       ["ANY"]
@@ -128,6 +136,11 @@ module Railcar
            node.name.in?("call", "[]")
           @types ||= node.args.map { |a| Types.infer(a) || "ANY" }
         end
+        true
+      end
+
+      def visit(node : Crystal::Yield)
+        @types ||= node.exps.map { |a| Types.infer(a) || "ANY" }
         true
       end
     end

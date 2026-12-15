@@ -69,6 +69,7 @@ module Railcar
     #      parameter and stopping here would help nothing
     private def annotate_params(name : String, proc : Crystal::ProcLiteral,
                                 sites : Array(Array(String?))) : Nil
+      ProcParameters.rename_placeholders(proc.def.args)
       proc.def.args.each_with_index do |arg, index|
         next unless arg.restriction.nil?
         next if arg.name.empty?

@@ -46,13 +46,45 @@ module Railcar
     # A `<<` whose receiver is a known String becomes an assignment; a `<<`
     # whose receiver is merely a String expression keeps the value and drops
     # the mutation, which is exact because the original was a temporary.
+    STRING_BANG_METHODS = Set{
+      "lstrip!", "rstrip!", "strip!", "chomp!", "chop!",
+      "upcase!", "downcase!", "capitalize!", "swapcase!",
+    }
+
+    ARRAY_BANG_METHODS = Set{
+      "flatten!", "compact!", "uniq!", "reverse!", "sort!", "shuffle!", "rotate!",
+    }
+
     def transform(node : Crystal::Call) : Crystal::ASTNode
       if node.name == "<<" && node.args.size == 1
         if lowered = lower_append(node)
           return lowered
         end
       end
+      if STRING_BANG_METHODS.includes?(node.name) && node.args.empty? &&
+         node.named_args.nil? && node.block.nil? &&
+         (var = node.obj).is_a?(Crystal::Var)
+        return rewrite_mutation(node, var.as(Crystal::Var), "StringMutation")
+      end
+      if ARRAY_BANG_METHODS.includes?(node.name) && node.args.empty? &&
+         node.named_args.nil? && node.block.nil?
+        if (target = node.obj).is_a?(Crystal::Var) || target.is_a?(Crystal::InstanceVar)
+          return rewrite_mutation(node, target, "ArrayMutation")
+        end
+      end
       recurse_call(node)
+    end
+
+    private def rewrite_mutation(call : Crystal::Call, target : Crystal::ASTNode,
+                                 note_type : String) : Crystal::ASTNode
+      replacement = Crystal::Call.new(target.clone, call.name.chomp('!'))
+      replacement.location = call.location
+      assignment = Crystal::Assign.new(target.clone, replacement).at(call.location)
+      loc = call.location
+      note = Notes.record(note_type, loc.try(&.filename).try(&.to_s) || "",
+        loc.try(&.line_number) || 0, loc.try(&.column_number) || 0)
+      Notes.tag(assignment, note)
+      assignment
     end
 
     def transform(node : Crystal::Assign) : Crystal::ASTNode

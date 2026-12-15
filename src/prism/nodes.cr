@@ -239,6 +239,11 @@ module Prism
     property arguments : Node? = nil
     property block : Node? = nil
 
+    # Prism::CallNodeFlags::SAFE_NAVIGATION = 0x04.
+    def safe_navigation? : Bool
+      (flags & 4_u32) != 0
+    end
+
     def children : Array(Node)
       nodes = [] of Node
       nodes << receiver.not_nil! if receiver
@@ -946,6 +951,7 @@ module Prism
     property condition : Node = GenericNode.new(0)
     property then_body : Node? = nil
     property else_clause : Node? = nil
+    property ternary : Bool = false
 
     def children : Array(Node)
       nodes = [condition] of Node

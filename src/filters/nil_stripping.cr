@@ -298,6 +298,73 @@ module Railcar
         "to_s", "inspect", "hash", "class",
       }
 
+      # Operators reject Nil at compile time, and an `if @limit && ... @limit`
+      # guard does not narrow a nilable instance variable the way it narrows a
+      # local. Wrap nilable ivar operands, matching Ruby's NoMethodError if the
+      # unguarded path were ever taken.
+      OPERATOR_METHODS = Set{
+        "+", "-", "*", "/", "//", "%", "**", "<", "<=", ">", ">=",
+        "<<", ">>", "&", "|", "^", "<=>", "[]", "[]=", "push", "append",
+      }
+
+      # Methods whose Ruby result may be nil (IndexAccess turns `x[i]` into
+      # `x[i]?`, and StringScanner's byte accessors return nil at EOS). A local
+      # assigned from one of these carries | Nil into later receiver calls;
+      # Ruby would raise NoMethodError there, so not_nil! matches.
+      NILABLE_RESULT_METHODS = Set{
+        "[]?", "first?", "last?", "peek_byte", "scan_byte", "getch", "match",
+        "consume", "consume?", "id?", "parse_with_selected_parser",
+        "attachment",
+      }
+
+      class NilableAssignments < Crystal::Visitor
+        getter names = Set(String).new
+
+        def visit(node : Crystal::ASTNode)
+          true
+        end
+
+        def visit(node : Crystal::Assign)
+          target = node.target
+          if target.is_a?(Crystal::Var) && nilable_result?(node.value)
+            @names << target.as(Crystal::Var).name
+          end
+          true
+        end
+
+        def visit(node : Crystal::Def)
+          false
+        end
+
+        def visit(node : Crystal::ClassDef)
+          false
+        end
+
+        def visit(node : Crystal::ModuleDef)
+          false
+        end
+
+        private def nilable_result?(node : Crystal::ASTNode?) : Bool
+          return false unless node
+          if node.is_a?(Crystal::Call)
+            return NILABLE_RESULT_METHODS.includes?(node.as(Crystal::Call).name)
+          end
+          if node.is_a?(Crystal::Expressions)
+            expressions = node.as(Crystal::Expressions).expressions
+            return nilable_result?(expressions.last?) unless expressions.empty?
+          end
+          if node.is_a?(Crystal::If) || node.is_a?(Crystal::Unless)
+            return nilable_result?(node.then) || nilable_result?(node.else)
+          end
+          if node.is_a?(Crystal::Not)
+            return false
+          end
+          false
+        end
+      end
+
+      @nullable_locals = Set(String).new
+
       def initialize(@nullable : Set(String))
       end
 
@@ -305,7 +372,10 @@ module Railcar
         # Recurse first. Wrapping before recursing re-enters this method on the
         # wrapper, whose receiver is still the instance variable.
         node.obj = node.obj.try(&.transform(self))
-        node.args = node.args.map(&.transform(self).as(Crystal::ASTNode))
+        node.args = node.args.map do |arg|
+          transformed = arg.transform(self).as(Crystal::ASTNode)
+          OPERATOR_METHODS.includes?(node.name) ? wrap_nullable_arg(transformed) : transformed
+        end
         node.named_args = node.named_args.try(&.map { |na|
           value = na.value.transform(self)
           if node.obj.nil? && node.name == "delegate" && na.name == "to" &&
@@ -323,10 +393,18 @@ module Railcar
         })
         node.block = node.block.try(&.transform(self).as(Crystal::Block))
 
-        if (obj = node.obj) && obj.is_a?(Crystal::InstanceVar) &&
-           @nullable.includes?(obj.as(Crystal::InstanceVar).name) &&
+        nilable_receiver = if (obj = node.obj).is_a?(Crystal::InstanceVar)
+                             @nullable.includes?(obj.as(Crystal::InstanceVar).name)
+                           elsif (obj = node.obj).is_a?(Crystal::Var)
+                             @nullable_locals.includes?(obj.as(Crystal::Var).name)
+                           elsif (obj = node.obj).is_a?(Crystal::Call)
+                             NILABLE_RESULT_METHODS.includes?(obj.as(Crystal::Call).name)
+                           else
+                             false
+                           end
+        if nilable_receiver && (obj = node.obj) &&
            !NIL_SAFE_METHODS.includes?(node.name)
-          wrapper = Crystal::Call.new(obj.as(Crystal::InstanceVar), "not_nil!")
+          wrapper = Crystal::Call.new(obj, "not_nil!")
           loc = obj.location
           file = loc.try(&.filename).try(&.to_s) || ""
           note = Notes.record("NilStripped", file,
@@ -338,8 +416,86 @@ module Railcar
         node
       end
 
+      private def wrap_nullable_ivar(node : Crystal::ASTNode) : Crystal::ASTNode
+        return node unless node.is_a?(Crystal::InstanceVar)
+        name = node.as(Crystal::InstanceVar).name
+        return node unless @nullable.includes?(name)
+        wrap_with_not_nil(node)
+      end
+
+      private def wrap_nullable_arg(node : Crystal::ASTNode) : Crystal::ASTNode
+        if node.is_a?(Crystal::InstanceVar)
+          return wrap_nullable_ivar(node)
+        elsif node.is_a?(Crystal::Var) &&
+              @nullable_locals.includes?(node.as(Crystal::Var).name)
+          return wrap_with_not_nil(node)
+        end
+        node
+      end
+
+      private def wrap_with_not_nil(node : Crystal::ASTNode) : Crystal::ASTNode
+        wrapper = Crystal::Call.new(node, "not_nil!")
+        loc = node.location
+        file = loc.try(&.filename).try(&.to_s) || ""
+        note = Notes.record("NilStripped", file,
+          loc.try(&.line_number) || 0, loc.try(&.column_number) || 0)
+        Notes.tag(wrapper, note)
+        wrapper.as(Crystal::ASTNode)
+      end
+
+      # Crystal does not narrow a nilable instance variable inside a truthiness
+      # guard, so `if @line_number; @line_number += 1; end` still sees
+      # Int32 | Nil. A guarded compound assignment would raise on the nil path
+      # in Ruby too; rewrite it to `@x = @x.not_nil! + value`.
+      def transform(node : Crystal::OpAssign) : Crystal::ASTNode
+        node.value = node.value.transform(self)
+        target = node.target
+        unless node.op.in?("||", "&&")
+          if target.is_a?(Crystal::InstanceVar) &&
+             @nullable.includes?(target.as(Crystal::InstanceVar).name)
+            inner = wrap_nullable_ivar(target.clone)
+            binary = Crystal::Call.new(inner, node.op, [node.value])
+            assignment = Crystal::Assign.new(target.clone, binary)
+            assignment.location = node.location
+            return assignment.as(Crystal::ASTNode)
+          end
+        end
+        target = target.transform(self).as(Crystal::ASTNode)
+        # `obj.attr += v` where the attr getter is nilable: Crystal's getter
+        # returns T | Nil and OpAssign cannot narrow it. Ruby's getter nil would
+        # raise NoMethodError when the operator runs, so read through not_nil!
+        # and assign through the setter (same single receiver evaluation for a
+        # simple local/ivar receiver).
+        if !node.op.in?("||", "&&") && target.is_a?(Crystal::Call)
+          call = target.as(Crystal::Call)
+          receiver = call.obj
+          if receiver && !call.name.in?("[]", "[]?") && call.args.empty? &&
+             (receiver.is_a?(Crystal::Var) || receiver.is_a?(Crystal::InstanceVar) ||
+             receiver.is_a?(Crystal::Path) || receiver.is_a?(Crystal::Self))
+            getter = Crystal::Call.new(receiver.clone, call.name)
+            loc = node.location
+            note = Notes.record("NilStripped", loc.try(&.filename).try(&.to_s) || "",
+              loc.try(&.line_number) || 0, loc.try(&.column_number) || 0)
+            inner = Crystal::Call.new(getter, "not_nil!")
+            Notes.tag(inner, note)
+            binary = Crystal::Call.new(inner, node.op, [node.value])
+            setter = Crystal::Call.new(receiver.clone, "#{call.name}=",
+              [binary.as(Crystal::ASTNode)] of Crystal::ASTNode)
+            setter.location = node.location
+            return setter.as(Crystal::ASTNode)
+          end
+        end
+        node.target = target
+        node
+      end
+
       def transform(node : Crystal::Def) : Crystal::ASTNode
+        previous = @nullable_locals
+        finder = NilableAssignments.new
+        node.body.accept(finder)
+        @nullable_locals = finder.names
         node.body = node.body.transform(self)
+        @nullable_locals = previous
         node
       end
 

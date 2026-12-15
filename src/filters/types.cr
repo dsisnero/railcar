@@ -145,7 +145,7 @@ module Railcar
     ARITHMETIC = %w[+ - * / % **]
     COMPARISON = %w[< <= > >= == != ===]
     STRINGY    = %w[upcase downcase strip lstrip rstrip capitalize reverse
-      chomp sub gsub split chars include? start_with? end_with?]
+      chomp sub gsub split chars include? start_with? end_with? b]
 
     # Methods that answer with a String when handed one. `sub`/`gsub`/`tr` are
     # absent on purpose: they can return non-Strings when the replacement is one
@@ -206,8 +206,10 @@ module Railcar
       type ? Outcome.known(type) : Outcome.unknown
     end
 
-    # Best-effort type of an expression, or nil.
-    def self.infer(node : Crystal::ASTNode?) : String?
+    # Best-effort type of an expression, or nil. `returns` optionally maps a
+    # method name to the type its definition returns, so a call whose receiver
+    # has no static type can still contribute its result type.
+    def self.infer(node : Crystal::ASTNode?, returns : Hash(String, String)? = nil) : String?
       return nil unless node
 
       case node
@@ -218,35 +220,74 @@ module Railcar
       when Crystal::NumberLiteral                               then number_type(node)
       when Crystal::Path                                        then node.names.last
       when Crystal::ArrayLiteral
-        elements = node.elements.compact_map { |e| infer(e) }.uniq
-        elements.size == 1 ? "Array(#{elements.first})" : nil
+        elements = node.elements.compact_map { |e| infer(e, returns) }.uniq
+        if elements.size == 1
+          "Array(#{elements.first})"
+        elsif !elements.empty?
+          "Array(#{elements.join(" | ")})"
+        end
+      when Crystal::Expressions
+        node.expressions.reverse_each do |expr|
+          next if expr.is_a?(Crystal::Nop)
+          return infer(expr, returns)
+        end
+        nil
+      when Crystal::If, Crystal::Unless
+        then_type = infer(node.then, returns).as(String?)
+        else_type = infer(node.else, returns).as(String?)
+        if then_type && else_type
+          union([then_type, else_type] of String)
+        end
+      when Crystal::ExceptionHandler
+        infer(node.body, returns) ||
+          node.rescues.try(&.first?.try(&.body)).try { |body| infer(body, returns) }
+      when Crystal::Not
+        "Bool"
+      when Crystal::TypeDeclaration
+        infer(node.value, returns) || node.declared_type.to_s
+      when Crystal::Cast
+        node.to.to_s
       when Crystal::Call
-        infer_call(node)
+        infer_call(node, returns)
       end
     end
 
-    private def self.infer_call(node : Crystal::Call) : String?
+    private def self.infer_call(node : Crystal::Call,
+                                returns : Hash(String, String)? = nil) : String?
       # Foo.new => Foo
       if node.name == "new" && (obj = node.obj).is_a?(Crystal::Path)
         return obj.as(Crystal::Path).names.last
       end
 
+      if returns && (known = returns[node.name]?)
+        return known
+      end
+
       case node.name
-      when "to_s"                   then "String"
-      when "to_i"                   then "Int32"
-      when "to_f"                   then "Float64"
-      when "to_sym"                 then "Symbol"
-      when "abs"                    then infer(node.obj)
-      when "round", "ceil", "floor" then infer(node.obj)
+      when "to_s"                             then "String"
+      when "to_i"                             then "Int32"
+      when "to_f"                             then "Float64"
+      when "to_sym"                           then "Symbol"
+      when "abs"                              then infer(node.obj, returns)
+      when "round", "ceil", "floor"           then infer(node.obj, returns)
+      when "freeze", "dup", "clone", "itself" then infer(node.obj, returns)
+      when "==", "!=", "<", "<=", ">", ">=", "===", "!", "nil?", "empty?",
+           "is_a?", "responds_to?", "include?", "includes?", "start_with?",
+           "end_with?", "matches?", "has_key?", "key?", "respond_to?"
+        "Bool"
+      when "<=>"
+        "Int32"
+      when "size", "length"
+        "Int32"
       when "+", "*", "%"
         operands = [] of Crystal::ASTNode
         operands << node.obj.not_nil! if node.obj
         operands.concat(node.args)
         # A String operand makes the result a String for these three, and Ruby
         # builds strings with them constantly (`" " * indent`, `"%d" % n`).
-        return "String" if operands.any? { |o| infer(o) == "String" }
+        return "String" if operands.any? { |o| infer(o, returns) == "String" }
         if node.name == "+"
-          types = operands.compact_map { |o| infer(o) }
+          types = operands.compact_map { |o| infer(o, returns) }
           if types.size == operands.size && types.all? { |t| t.starts_with?("Array(") } &&
              types.uniq.size == 1
             return types.first
@@ -261,7 +302,7 @@ module Railcar
       else
         # Methods that answer with a String whenever they are given one.
         if STRING_PRESERVING.includes?(node.name) && (obj = node.obj) &&
-           infer(obj) == "String"
+           infer(obj, returns) == "String"
           return "String"
         end
         nil
@@ -337,6 +378,11 @@ module Railcar
         scan_hints(node.cond, name, hints)
         scan_hints(node.then, name, hints)
         scan_hints(node.else, name, hints)
+      when Crystal::ExceptionHandler
+        scan_hints(node.body, name, hints)
+        node.rescues.try(&.each { |rescue_node| scan_hints(rescue_node.body, name, hints) })
+        scan_hints(node.else, name, hints)
+        scan_hints(node.ensure, name, hints)
       when Crystal::ArrayLiteral
         node.elements.each { |e| scan_hints(e, name, hints) }
       when Crystal::HashLiteral

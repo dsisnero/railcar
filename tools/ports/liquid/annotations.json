@@ -1,0 +1,142 @@
+{
+  "Liquid::Context": {
+    "@global_filter": "Proc(Railcar::Any, Railcar::Any) | Nil",
+    "@strainer": "Liquid::StrainerTemplate | Nil",
+    "@template_name": "String | Nil",
+    "@partial": "Bool",
+    "@strict_variables": "Bool",
+    "@strict_filters": "Bool | Nil",
+    "@environment": "Liquid::Environment",
+    "@registers": "Liquid::Registers",
+    "@errors": "Array(Liquid::Error)",
+    "@resource_limits": "Liquid::ResourceLimits",
+    "@base_scope_depth": "Int32",
+    "@interrupts": "Array(Liquid::Interrupt)",
+    "@filters": "Array(Railcar::Any)",
+    "@disabled_tags": "Hash(Symbol, Int32)",
+    "@string_scanner": "StringScanner",
+    "@exception_renderer": "Proc(Exception, Exception)",
+    "@scopes": "Array(Hash(String | Symbol, Liquid::ScopeValue))",
+    "@environments": "Array(Hash(String, String | Int32))",
+    "@static_environments": "Array(Hash(String, String | Int32))",
+    "@self_drop": "Liquid::SelfDrop | Nil"
+  },
+  "Liquid::Drop": {
+    "@context": "Railcar::Any | Nil"
+  },
+  "Liquid::Profiler": {
+    "@current_children": "Railcar::Any | Nil"
+  },
+  "Liquid::Tokenizer": {
+    "@source": "String | Nil",
+    "@line_number": "Int32 | Nil",
+    "@ss": "StringScanner | Nil"
+  },
+  "Liquid::Variable": {
+    "@name": "Railcar::Any | Nil",
+    "@line_number": "Int32 | Nil",
+    "@filters": "Array(Tuple(String, Array(Railcar::Any), Hash(String, Railcar::Any)?)) | Nil"
+  },
+  "Liquid::Include": {
+    "@template_name_expr": "Railcar::Any | Nil",
+    "@variable_name_expr": "Railcar::Any | Nil",
+    "@alias_name": "String | Nil",
+    "@is_for_loop": "Bool | Nil",
+    "@attributes": "Hash(String, Bool | Float64 | Int32 | Liquid::Condition::MethodLiteral | Liquid::RangeLookup | Liquid::VariableLookup | Range(Int32, Int32) | String | Nil) | Nil"
+  },
+  "Liquid::For": {
+    "@for_block": "Liquid::BlockBody",
+    "@else_block": "Liquid::BlockBody | Nil",
+    "@from": "Railcar::Any | Nil",
+    "@limit": "Railcar::Any | Nil",
+    "@name": "String | Nil",
+    "@variable_name": "String | Nil",
+    "@collection_name": "Railcar::Any | Nil",
+    "@reversed": "Bool | String | Nil"
+  },
+  "Liquid::Deprecations": {
+    "@@warned": "Set(Railcar::Any)"
+  },
+  "Liquid::Environment": {
+    "@default_resource_limits": "Hash(Symbol, Int32)"
+  },
+  "Liquid::ResourceLimits": {
+    "@render_length_limit": "Int32 | Nil",
+    "@render_score_limit": "Int32 | Nil",
+    "@assign_score_limit": "Int32 | Nil",
+    "@cumulative_render_score_limit": "Int32 | Nil",
+    "@cumulative_assign_score_limit": "Int32 | Nil"
+  },
+  "Liquid::Template": {
+    "@profiling": "Bool | Nil",
+    "@line_numbers": "Bool | Nil",
+    "@warnings": "Array(Liquid::SyntaxError) | Nil",
+    "@root": "Liquid::Document | Nil",
+    "@name": "String | Nil"
+  },
+  "Liquid::ParseContext": {
+    "@environment": "Liquid::Environment",
+    "@template_options": "Hash(Symbol, Railcar::Any)",
+    "@locale": "Liquid::I18n",
+    "@expression_cache": "Hash(String, Int32 | Range(Int32, Int32) | Liquid::VariableLookup | Float64 | Liquid::RangeLookup) | Nil",
+    "@depth": "Int32",
+    "@options": "Hash(Symbol, Railcar::Any) | Nil",
+    "@warnings": "Array(Liquid::SyntaxError)",
+    "@partial": "Bool | Nil",
+    "@line_number": "Int32 | Nil",
+    "@trim_whitespace": "Bool | Nil",
+    "@error_mode": "Symbol | Nil"
+  },
+  "Liquid::Document": {
+    "@body": "Liquid::BlockBody"
+  },
+  "Liquid::Tag": {
+    "@line_number": "Int32 | Nil"
+  },
+  "Liquid::Render": {
+    "@template_name_expr": "Railcar::Any | Nil",
+    "@variable_name_expr": "Railcar::Any | Nil",
+    "@alias_name": "String | Nil",
+    "@is_for_loop": "Bool | Nil",
+    "@attributes": "Hash(String, Bool | Float64 | Int32 | Liquid::Condition::MethodLiteral | Liquid::RangeLookup | Liquid::VariableLookup | Range(Int32, Int32) | String | Nil) | Nil"
+  },
+  "Liquid::Error": {
+    "@line_number": "Int32 | Nil",
+    "@template_name": "String | Nil",
+    "@markup_context": "String | Nil"
+  },
+  "Liquid::Cycle": {
+    "@variables": "Array(Int32 | Liquid::VariableLookup | String) | Nil",
+    "@name": "Railcar::Any | Nil",
+    "@is_named": "Bool | Nil"
+  },
+  "Liquid::Assign": {
+    "@to": "String | Nil"
+  },
+  "Liquid::TableRow": {
+    "@variable_name": "String | Nil",
+    "@collection_name": "Railcar::Any | Nil"
+  },
+  "Liquid::Case": {
+    "@blocks": "Array(Liquid::Condition)",
+    "@left": "Railcar::Any | Nil"
+  },
+  "Liquid::If": {
+    "@blocks": "Array(Liquid::Condition)"
+  },
+  "Liquid::Block": {
+    "@blank": "Bool",
+    "@block_delimiter": "String | Nil",
+    "@body": "Liquid::BlockBody | Nil"
+  },
+  "Liquid::BlockBody": {
+    "@nodelist": "Array(String | Liquid::Tag | Liquid::Variable)",
+    "@blank": "Bool"
+  },
+  "Liquid::RangeSlice": {
+    "@first": "Int32",
+    "@length": "Int32",
+    "@direction": "Int32",
+    "@resource_limits": "Liquid::ResourceLimits"
+  }
+}

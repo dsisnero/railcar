@@ -71,10 +71,33 @@ module Railcar
 
     private def cast_value(value : Crystal::ASTNode, type : String) : Crystal::ASTNode
       return value if type == Railcar::Prelude::ANY
+      if element = array_element_type(type)
+        element_node = Crystal::Parser.parse(element).as(Crystal::ASTNode)
+        if array = value.as?(Crystal::ArrayLiteral)
+          if array.elements.empty?
+            array.of = element_node
+            return value
+          end
+          if array.of && array.of.to_s == element
+            return value
+          end
+        end
+        note = Notes.record("IvarAssignmentCast", "", 0, 0)
+        coerced = Crystal::Call.new(
+          Crystal::Path.new(["Railcar"]).as(Crystal::ASTNode),
+          "__to_array",
+          [value, element_node] of Crystal::ASTNode)
+        Notes.tag(coerced, note)
+        return coerced.as(Crystal::ASTNode)
+      end
       if (kv = hash_key_value(type, mixed_ok: value.is_a?(Crystal::HashLiteral)))
         key_node = Crystal::Parser.parse(kv[0]).as(Crystal::ASTNode)
         value_node = Crystal::Parser.parse(kv[1]).as(Crystal::ASTNode)
         return value if value.is_a?(Crystal::Call) && value.as(Crystal::Call).name == "__to_hash"
+        if value.is_a?(Crystal::HashLiteral) && value.as(Crystal::HashLiteral).entries.empty?
+          value.as(Crystal::HashLiteral).of = Crystal::HashLiteral::Entry.new(key_node, value_node)
+          return value
+        end
         note = Notes.record("IvarAssignmentCast", "", 0, 0)
         coerced = Crystal::Call.new(
           Crystal::Path.new(["Railcar"]).as(Crystal::ASTNode),
@@ -91,10 +114,34 @@ module Railcar
 
       note = Notes.record("IvarAssignmentCast", "", 0, 0)
       cast = Crystal::Cast.new(value, Crystal::Parser.parse(type).as(Crystal::ASTNode))
+      cast.at(value)
       Notes.tag(cast, note)
       cast.as(Crystal::ASTNode)
     rescue ex
       value
+    end
+
+    private def array_element_type(type : String) : String?
+      parsed = Types.parse_type(type)
+      return nil unless parsed
+      collect_array_element(parsed)
+    rescue
+      nil
+    end
+
+    private def collect_array_element(node : Crystal::ASTNode) : String?
+      case node
+      when Crystal::Generic
+        if node.name.to_s == "Array" && node.type_vars.size == 1
+          return node.type_vars[0].to_s
+        end
+        nil
+      when Crystal::Union
+        matches = node.types.compact_map { |member| collect_array_element(member) }.uniq
+        matches.size == 1 ? matches.first : nil
+      else
+        nil
+      end
     end
 
     private def hash_key_value(type : String, mixed_ok : Bool = false) : {String, String}?
@@ -140,7 +187,7 @@ module Railcar
       when Crystal::NilLiteral, Crystal::BoolLiteral, Crystal::NumberLiteral,
            Crystal::CharLiteral, Crystal::StringLiteral, Crystal::SymbolLiteral,
            Crystal::ArrayLiteral, Crystal::HashLiteral, Crystal::StringInterpolation,
-           Crystal::Var, Crystal::Path, Crystal::InstanceVar, Crystal::Self
+           Crystal::Path, Crystal::InstanceVar, Crystal::Self
         true
       else
         false

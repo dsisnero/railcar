@@ -658,7 +658,9 @@ module Prism
         node
       when 67 # IfNode: location?, node, location?, node?, node?, location?
         node = IfNode.new
-        skip_optional_location # if_keyword_loc
+        # A Ruby ternary has no `if` keyword; everything else (block if,
+        # modifier if) does.
+        node.ternary = !skip_optional_location # if_keyword_loc
         node.condition = read_node
         skip_optional_location # then_keyword_loc
         node.then_body = read_optional_node
@@ -917,13 +919,15 @@ module Prism
       read_varuint # length
     end
 
-    private def skip_optional_location
+    private def skip_optional_location : Bool
       if @data[@pos] == 0
         @pos += 1
+        false
       else
         @pos += 1
         read_varuint # start
         read_varuint # length
+        true
       end
     end
 

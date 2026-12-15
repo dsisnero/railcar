@@ -31,13 +31,17 @@ require "./filters/reserved_methods"
 require "./filters/conditional_types"
 require "./filters/hoist_defs"
 require "./filters/ruby_methods"
+require "./filters/enumerable_include"
+require "./filters/superclass_order"
 require "./filters/dynamic_dispatch"
+require "./filters/class_var_types"
 require "./filters/index_access"
 require "./filters/attribute_reads"
 require "./filters/string_append"
 require "./filters/apply_observations"
 require "./filters/attribute_types"
 require "./filters/empty_collection_types"
+require "./filters/default_value_casts"
 require "./filters/argument_casts"
 require "./filters/ivar_assignment_casts"
 require "./filters/parameter_types"
@@ -137,18 +141,20 @@ module Railcar
         ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(HoistDefs.new) }),
       Pass.new("RubyMethods", Array(String).new,
         ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(RubyMethods.new) }),
+      Pass.new("EnumerableInclude", ["RubyMethods"],
+        ->(ast : Crystal::ASTNode, _ctx : Context) { EnumerableInclude.new.process(ast) }),
+      Pass.new("SuperclassOrder", ["RubyMethods"],
+        ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(SuperclassOrder.new) }),
       # Lower resolvable send/public_send to static cases before IndexAccess
       # rewrites the hash lookup used to enumerate method names.
       Pass.new("DynamicDispatch", ["RubyMethods"],
         ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(DynamicDispatch.new) }),
+      Pass.new("ClassVarTypes", ["DynamicDispatch"],
+        ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(ClassVarTypes.new) }),
       Pass.new("IndexAccess", ["DynamicDispatch"],
         ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(IndexAccess.new) }),
       Pass.new("AttributeReads", Array(String).new,
         ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(AttributeReads.new) }),
-      # After AttributeReads: a bare `out << x` has to have become `@out`
-      # first, or the assignment this pass emits would write to a local.
-      Pass.new("StringAppend", ["AttributeReads"],
-        ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(StringAppend.new) }),
       Pass.new("ApplyObservations", Array(String).new,
         ->(ast : Crystal::ASTNode, ctx : Context) {
           observations = ctx.observations
@@ -168,12 +174,25 @@ module Railcar
       # passes that consume restrictions as evidence.
       Pass.new("ParameterTypes", ["ArgumentCasts", "ApplyObservations", "AttributeTypes"],
         ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(ParameterTypes.new) }),
+      # ParameterTypes may add restrictions that did not exist when ArgumentCasts
+      # first ran (for example a method whose parameter had no observed type).
+      # Cast the call sites against those newly inferred restrictions too.
+      Pass.new("ParameterCasts", ["ParameterTypes"],
+        ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(ArgumentCasts.new) }),
+      # After AttributeReads: a bare `out << x` has to have become `@out`
+      # first, or the assignment this pass emits would write to a local.
+      # After ParameterTypes: a parameter whose restriction came from
+      # observations must be known to be a String before `<<` is lowered.
+      Pass.new("StringAppend", ["AttributeReads", "ParameterTypes"],
+        ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(StringAppend.new) }),
       # Observation and inferred restrictions seed collection element types.
       Pass.new("EmptyCollectionTypes", ["ApplyObservations", "ParameterTypes"],
         ->(ast : Crystal::ASTNode, ctx : Context) {
           EmptyCollectionTypes.apply(ast, ctx.observed_returns)
         }),
-      Pass.new("IvarAssignmentCasts", ["EmptyCollectionTypes"],
+      Pass.new("DefaultValueCasts", ["EmptyCollectionTypes"],
+        ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(DefaultValueCasts.new) }),
+      Pass.new("IvarAssignmentCasts", ["DefaultValueCasts"],
         ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(IvarAssignmentCasts.new) }),
       Pass.new("NilStripping", ["IvarAssignmentCasts"],
         ->(ast : Crystal::ASTNode, _ctx : Context) { ast.transform(NilStripping.new) }),
@@ -208,8 +227,14 @@ module Railcar
     end
 
     def self.apply(ast : Crystal::ASTNode, context : Context) : Crystal::ASTNode
+      timing = ENV["RAILCAR_TIMING"]?
       PASSES.each do |pass|
+        started = Time.instant
         ast = pass.apply.call(ast, context)
+        if timing
+          elapsed = (Time.instant - started).total_seconds
+          STDERR.puts "  %-22s %6.3fs" % [pass.name, elapsed]
+        end
       end
       ast
     end

@@ -65,6 +65,52 @@ module Railcar
         return find_unsupported(node.body)
       when Crystal::Block
         return find_unsupported(node.body)
+      when Crystal::ExceptionHandler
+        result = find_unsupported(node.body)
+        return result if result
+        node.rescues.try &.each do |rescue_node|
+          found = find_unsupported(rescue_node.body)
+          return found if found
+        end
+        return find_unsupported(node.else) || find_unsupported(node.ensure)
+      when Crystal::Case
+        result = find_unsupported(node.cond)
+        return result if result
+        node.whens.each do |when_node|
+          found = find_unsupported(when_node.body)
+          return found if found
+        end
+        return find_unsupported(node.else)
+      when Crystal::VisibilityModifier
+        return find_unsupported(node.exp)
+      when Crystal::Cast, Crystal::NilableCast
+        return find_unsupported(node.obj)
+      when Crystal::And, Crystal::Or
+        return find_unsupported(node.left) || find_unsupported(node.right)
+      when Crystal::Return
+        return find_unsupported(node.exp)
+      when Crystal::Yield
+        node.exps.each do |exp|
+          found = find_unsupported(exp)
+          return found if found
+        end
+      when Crystal::ArrayLiteral
+        node.elements.each do |element|
+          found = find_unsupported(element)
+          return found if found
+        end
+      when Crystal::HashLiteral
+        node.entries.each do |entry|
+          found = find_unsupported(entry.key) || find_unsupported(entry.value)
+          return found if found
+        end
+      when Crystal::StringInterpolation
+        node.expressions.each do |exp|
+          found = find_unsupported(exp)
+          return found if found
+        end
+      when Crystal::ProcLiteral
+        return find_unsupported(node.def.body)
       end
 
       nil

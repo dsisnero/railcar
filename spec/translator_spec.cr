@@ -230,6 +230,49 @@ describe Railcar::PrismTranslator do
     it "preserves a top-level prefix on a longer path" do
       translate("::Foo::Bar.baz").should eq "::Foo::Bar.baz"
     end
+
+    it "lowers inline private def into a visibility modifier" do
+      result = translate("class Box\n  private def secret\n    1\n  end\nend")
+      result.should contain "private def secret"
+      result.should_not contain "private ("
+    end
+
+    it "maps a reopened core struct to Crystal's name and kind" do
+      result = translate("class Symbol\n  def to_liquid\n    to_s\n  end\nend")
+      result.should contain "struct Symbol"
+      result.should_not contain "class Symbol"
+    end
+
+    it "maps Numeric and TrueClass reopens to Crystal core types" do
+      translate("class Numeric\nend").should contain "struct Number"
+      translate("class TrueClass\nend").should contain "struct Bool"
+    end
+
+    it "keeps Ruby ternary as a Crystal ternary expression" do
+      result = translate("def pick(x)\n  return x.empty? ? [] : [x]\nend")
+      result.should contain "x.empty? ?"
+      result.should_not contain "return if"
+    end
+
+    it "turns a dynamic respond_to? into a marked capability probe" do
+      Railcar::Notes.reset
+      result = translate("def supported?(value, name)\n  value.respond_to?(name)\nend")
+      result.should contain "true"
+      result.should_not contain "responds_to?(name)"
+      Railcar::Notes.all.map(&.node_type).should contain "CapabilityProbe"
+    end
+
+    it "turns respond_to? with a string literal into a symbol" do
+      translate("value.respond_to?(\"size\")").should contain "responds_to?(:size)"
+    end
+
+    it "marks include with a non-constant module instead of emitting Anonymous" do
+      Railcar::Notes.reset
+      result = translate("def add_filter(filter)\n  include(filter)\nend")
+      result.should_not contain "Anonymous"
+      result.should contain "include(filter)"
+      Railcar::Notes.all.map(&.node_type).should contain "RuntimeMetaprogramming"
+    end
   end
 
   describe "class definitions" do

@@ -28,15 +28,20 @@ describe Railcar::Pipeline do
       "ConditionalTypes",
       "HoistDefs",
       "RubyMethods",
+      "EnumerableInclude",
+      "SuperclassOrder",
       "DynamicDispatch",
+      "ClassVarTypes",
       "IndexAccess",
       "AttributeReads",
-      "StringAppend",
       "ApplyObservations",
       "AttributeTypes",
       "ArgumentCasts",
       "ParameterTypes",
+      "ParameterCasts",
+      "StringAppend",
       "EmptyCollectionTypes",
+      "DefaultValueCasts",
       "IvarAssignmentCasts",
       "NilStripping",
       "UnsupportedStubs",
@@ -50,13 +55,18 @@ describe Railcar::Pipeline do
     by_name["Forwardable"].should eq ["KeywordArguments"]
     by_name["ProcLiterals"].should eq ["RecursiveLambdas"]
     by_name["DynamicDispatch"].should eq ["RubyMethods"]
+    by_name["ClassVarTypes"].should eq ["DynamicDispatch"]
+    by_name["EnumerableInclude"].should eq ["RubyMethods"]
+    by_name["SuperclassOrder"].should eq ["RubyMethods"]
     by_name["ConstantHoist"].should eq ["RequireGuard"]
-    by_name["StringAppend"].should eq ["AttributeReads"]
+    by_name["StringAppend"].should eq ["AttributeReads", "ParameterTypes"]
     by_name["AttributeTypes"].should eq ["ApplyObservations"]
     by_name["ArgumentCasts"].should eq ["StructNew", "ApplyObservations", "AttributeTypes"]
     by_name["ParameterTypes"].should eq ["ArgumentCasts", "ApplyObservations", "AttributeTypes"]
+    by_name["ParameterCasts"].should eq ["ParameterTypes"]
     by_name["EmptyCollectionTypes"].should eq ["ApplyObservations", "ParameterTypes"]
-    by_name["IvarAssignmentCasts"].should eq ["EmptyCollectionTypes"]
+    by_name["DefaultValueCasts"].should eq ["EmptyCollectionTypes"]
+    by_name["IvarAssignmentCasts"].should eq ["DefaultValueCasts"]
     by_name["NilStripping"].should eq ["IvarAssignmentCasts"]
   end
 

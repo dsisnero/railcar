@@ -31,6 +31,31 @@ describe Railcar::ProcLiterals do
     source.should contain "->(x : String)"
   end
 
+  it "renames ignored underscore parameters" do
+    source = proc_literals("pick = ->(_, x) { x }")
+    source.should contain "->(_unused_1 : Int32"
+    source.should contain "x : Int32"
+    source.should_not contain "(_ :"
+  end
+
+  it "infers a Proc parameter type from a uniquely defined method called on it" do
+    source = proc_literals(<<-RUBY)
+    class Box
+      def secret
+        1
+      end
+    end
+
+    class Other
+      def run
+        fn = ->(box) { box.send(:secret) }
+        fn
+      end
+    end
+    RUBY
+    source.should contain "box : ::Box"
+  end
+
   it "marks a parameter with no usable hints" do
     Railcar::Notes.reset
     Railcar::PrismTranslator.translate("identity = lambda { |x| x }")

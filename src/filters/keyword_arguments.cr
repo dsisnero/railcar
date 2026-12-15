@@ -114,8 +114,23 @@ module Railcar
         node.expressions.each { |e| scan(e) }
       when Crystal::ClassDef, Crystal::ModuleDef
         scan(node.body)
+      when Crystal::VisibilityModifier
+        scan(node.exp)
       when Crystal::Call
         scan(node.block.try(&.body))
+      when Crystal::If, Crystal::Unless
+        scan(node.then)
+        scan(node.else)
+      when Crystal::Case
+        node.whens.each { |when_node| scan(when_node.body) }
+        scan(node.else)
+      when Crystal::ExceptionHandler
+        scan(node.body)
+        node.rescues.try &.each { |rescue_node| scan(rescue_node.body) }
+        scan(node.else)
+        scan(node.ensure)
+      when Crystal::Block
+        scan(node.body)
       end
     end
   end

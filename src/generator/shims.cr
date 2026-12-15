@@ -213,6 +213,16 @@ module Railcar
         def self.__scan(value : String, pattern : Regex) : Array(String)
           value.scan(pattern).map { |match| match[0] }
         end
+
+        def self.__scan_captures(value : String, pattern : Regex) : Array(Array(String))
+          result = [] of Array(String)
+          value.scan(pattern) do |match|
+            row = [] of String
+            (1...match.size).each { |i| row << match[i] }
+            result << row
+          end
+          result
+        end
       end
       CRYSTAL
 
@@ -349,11 +359,19 @@ module Railcar
         def frozen?
           true
         end
+
+        def freeze : self
+          self
+        end
       end
 
       class Object
         def frozen?
           false
+        end
+
+        def freeze : self
+          self
         end
       end
       CRYSTAL
@@ -397,6 +415,14 @@ module Railcar
           end
           result
         end
+
+        def self.__to_array_or_nil(value, type : T.class) : Array(T) | Nil forall T
+          value.nil? ? nil : __to_array(value, T)
+        end
+
+        def self.__to_hash_or_nil(value, key_type : K.class, value_type : V.class) : Hash(K, V) | Nil forall K, V
+          value.nil? ? nil : __to_hash(value, K, V)
+        end
       end
       CRYSTAL
 
@@ -410,6 +436,14 @@ module Railcar
       end
       CRYSTAL
 
+    RUBY_CORE_ERRORS = <<-CRYSTAL
+      alias RangeError = IndexError
+      alias TypeError = TypeCastError
+
+      class FrozenError < RuntimeError
+      end
+      CRYSTAL
+
     # Which shim each trigger implies. A trigger is a substring of the emitted
     # source; the shim is prepended when it appears.
     # Which method name implies which shim.
@@ -419,54 +453,286 @@ module Railcar
     # "Range", so Range#last never fired, and any incidental mention of a word
     # pulled in a shim that was not needed.
     BY_METHOD = {
-      "pack"          => ARRAY_PACK,
-      "__to_array"    => CONTAINER_COERCE,
-      "__to_hash"     => CONTAINER_COERCE,
-      "then"          => OBJECT_THEN,
-      "fetch"         => HASH_FETCH,
-      "frozen?"       => FROZEN,
-      "sort"          => HASH_SORT,
-      "__div"         => DIVISION,
-      "__lines"       => STRING_LINES,
-      "__catch"       => CATCH_THROW,
-      "__throw"       => CATCH_THROW,
-      "__zip"         => ARRAY_ZIP,
-      "__puts"        => PUTS_ARRAY,
-      "__scan"        => STRING_SCAN,
-      "__starts_with" => STRING_STARTS_ENDS,
-      "__ends_with"   => STRING_STARTS_ENDS,
-      "swapcase"      => STRING_SWAPCASE,
-      "ord"           => STRING_ORD,
-      "casecmp"       => STRING_CASECMP,
-      "casecmp?"      => STRING_CASECMP,
-      "sum"           => STRING_SUM,
-      "__center"      => STRING_PADDING,
-      "__ljust"       => STRING_PADDING,
-      "__rjust"       => STRING_PADDING,
-      "inspect"       => HASH_INSPECT,
-      "to_s"          => HASH_INSPECT,
-      "to_a"          => HASH_INSPECT,
-      "[]?"           => HASH_INSPECT,
-      "__object_new"  => OBJECT_NEW,
-      "__array"       => RUBY_ARRAY,
-      "NameError"     => RUBY_NAME_ERROR,
+      "pack"              => ARRAY_PACK,
+      "__to_array"        => CONTAINER_COERCE,
+      "__to_array_or_nil" => CONTAINER_COERCE,
+      "__to_hash"         => CONTAINER_COERCE,
+      "__to_hash_or_nil"  => CONTAINER_COERCE,
+      "then"              => OBJECT_THEN,
+      "fetch"             => HASH_FETCH,
+      "frozen?"           => FROZEN,
+      "freeze"            => FROZEN,
+      "upto"              => STRING_UPTO,
+      "sort"              => HASH_SORT,
+      "__div"             => DIVISION,
+      "__lines"           => STRING_LINES,
+      "__catch"           => CATCH_THROW,
+      "__throw"           => CATCH_THROW,
+      "__zip"             => ARRAY_ZIP,
+      "__puts"            => PUTS_ARRAY,
+      "__scan"            => STRING_SCAN,
+      "__scan_captures"   => STRING_SCAN,
+      "__starts_with"     => STRING_STARTS_ENDS,
+      "__ends_with"       => STRING_STARTS_ENDS,
+      "swapcase"          => STRING_SWAPCASE,
+      "ord"               => STRING_ORD,
+      "casecmp"           => STRING_CASECMP,
+      "casecmp?"          => STRING_CASECMP,
+      "sum"               => STRING_SUM,
+      "__center"          => STRING_PADDING,
+      "__ljust"           => STRING_PADDING,
+      "__rjust"           => STRING_PADDING,
+      "inspect"           => HASH_INSPECT,
+      "to_s"              => HASH_INSPECT,
+      "to_a"              => HASH_INSPECT,
+      "[]?"               => HASH_INSPECT,
+      "__object_new"      => OBJECT_NEW,
+      "__array"           => RUBY_ARRAY,
+      "NameError"         => RUBY_NAME_ERROR,
     }
 
-    def self.inject(source : String, ast : Crystal::ASTNode) : String
-      needed = [] of String
+    # What shims one translation unit needs: the method names seen and, when
+    # the dynamic-symbol shim is needed, the symbol literals to cover.
+    # Ruby stdlib classes that Crystal provides under a require instead of the
+    # prelude. Ruby `require "strscan"` is dropped during translation, so the
+    # Crystal require is injected wherever the class is referenced.
+    STDLIB_REQUIRES = {
+      "StringScanner" => "string_scanner",
+      "BigDecimal"    => "big",
+    } of String => String
+
+    # Crystal's BigDecimal#to_s takes no format argument; Ruby code commonly
+    # spells the fixed-point conversion as `to_s("F")`.
+    BIG_DECIMAL = <<-CRYSTAL
+      struct BigDecimal
+        def to_s(format : String) : String
+          to_s
+        end
+      end
+      CRYSTAL
+
+    # Ruby Encoding objects do not exist in Crystal, where Strings are UTF-8.
+    # Libraries call encoding/force_encoding/valid_encoding? to handle binary
+    # data; provide the protocol as no-ops on the single UTF-8 representation.
+    ENCODING = <<-CRYSTAL
+      class Encoding
+        class CompatibilityError < Exception
+        end
+
+        BINARY     = new("BINARY")
+        UTF_8      = new("UTF-8")
+        US_ASCII   = new("US-ASCII")
+        ISO_8859_1 = new("ISO-8859-1")
+
+        getter name : String
+
+        def initialize(@name : String)
+        end
+
+        def to_s(io : IO) : Nil
+          io << @name
+        end
+
+        def to_s : String
+          @name
+        end
+
+        def inspect(io : IO) : Nil
+          io << "#<Encoding:" << @name << ">"
+        end
+
+        def ==(other : Encoding) : Bool
+          @name == other.@name
+        end
+      end
+
+      class String
+        def encoding : Encoding
+          Encoding::UTF_8
+        end
+
+        def force_encoding(encoding : Encoding) : String
+          self
+        end
+
+        def force_encoding(name : String) : String
+          self
+        end
+
+        def valid_encoding? : Bool
+          true
+        end
+
+        def b : String
+          self
+        end
+      end
+      CRYSTAL
+
+    # Ruby's String#upto walks inclusive string ranges char by character; the
+    # one-character ranges in lookup-table builders are the common use.
+    STRING_UPTO = <<-CRYSTAL
+      class String
+        def upto(other : String, &)
+          current = self[0].ord
+          last = other[0].ord
+          while current <= last
+            yield current.chr.to_s
+            current += 1
+          end
+          self
+        end
+      end
+      CRYSTAL
+
+    # Crystal's Set spells Ruby's Set#merge as #concat; keep the Ruby name.
+    SET_COMPAT = <<-CRYSTAL
+      struct Set(T)
+        def merge(elems) : self
+          concat(elems)
+        end
+      end
+      CRYSTAL
+
+    # Ruby StringScanner exposes byte-oriented pos/scan_byte/peek_byte and
+    # allows replacing the scanned string. Crystal's scanner is char-oriented
+    # and only exposes offset; add the byte-level Ruby surface used by real
+    # lexers/tokenizers.
+    STRING_SCANNER_COMPAT = <<-CRYSTAL
+      # Ruby raises TypeError on a nil index; Crystal rejects the call at
+      # compile time when the index is a nilable union. Dispatch nil to the
+      # same runtime failure so code guarded by eos?/nil? compiles.
+      class Array(T)
+        def [](key : Nil)
+          raise IndexError.new("nil array index")
+        end
+      end
+
+      class Hash(K, V)
+        def [](key : Nil) : V
+          raise KeyError.new("nil hash key")
+        end
+      end
+
+      class String
+        def byte_slice(start : Int, count : Nil) : String
+          raise ArgumentError.new("nil byte_slice count")
+        end
+      end
+
+      class StringScanner
+        def string=(value : String?)
+          @str = value || ""
+          @byte_offset = 0
+          @last_match = nil
+        end
+
+        def pos : Int32
+          @byte_offset
+        end
+
+        def pos=(value : Int32)
+          @byte_offset = value
+        end
+
+        def peek_byte : Int32?
+          @str.byte_at?(@byte_offset).try(&.to_i32)
+        end
+
+        def getch : String?
+          return nil if @byte_offset >= @str.bytesize
+          char = @str.byte_slice(@byte_offset).chars.first?
+          return nil unless char
+          @byte_offset += char.to_s.bytesize
+          @last_match = nil
+          char.to_s
+        end
+
+        # Ruby lexer tables hold heterogeneous pairs (Symbol, Regex | String);
+        # Crystal's union dispatch needs an overload for the non-pattern union
+        # member even though the runtime value at that position is a Regex.
+        def scan(pattern : Symbol) : String?
+          raise ArgumentError.new("unsupported scan pattern: \#{pattern}")
+        end
+
+        def scan_byte : Int32?
+          byte = peek_byte
+          if byte
+            @byte_offset += 1
+            @last_match = nil
+          end
+          byte
+        end
+      end
+      CRYSTAL
+
+    EXTRA_SHIMS = {
+      "Encoding"      => ENCODING,
+      "Set"           => SET_COMPAT,
+      "StringScanner" => STRING_SCANNER_COMPAT,
+      "RangeError"    => RUBY_CORE_ERRORS,
+      "TypeError"     => RUBY_CORE_ERRORS,
+      "FrozenError"   => RUBY_CORE_ERRORS,
+      "NoMethodError" => RUBY_NAME_ERROR,
+    } of String => String
+
+    EXTRA_SHIM_TRIGGERS = %w[Encoding encoding valid_encoding? force_encoding Set
+      StringScanner RangeError TypeError FrozenError NoMethodError]
+
+    def self.find(ast : Crystal::ASTNode) : {Set(String), Set(String)}
       wanted = BY_METHOD.keys.to_set
       wanted << "__to_sym"
+      STDLIB_REQUIRES.each_key { |name| wanted << name }
+      EXTRA_SHIM_TRIGGERS.each { |name| wanted << name }
       found = Names.new(wanted).walk(ast)
+      # A Ruby class may override #freeze and call `super`; Crystal needs the
+      # Object#freeze base method even though `.freeze` calls were dropped.
+      freeze_finder = DefNameFinder.new("freeze")
+      ast.accept(freeze_finder)
+      found << "freeze" if freeze_finder.found?
+      symbols = if found.includes?("__to_sym")
+                  SymbolCollector.new.walk(ast).to_set
+                else
+                  Set(String).new
+                end
+      {found, symbols}
+    end
+
+    # Render the shim source for a set of requirements. Used both for the
+    # single-file output and for the shared project shim file.
+    def self.source_for(found : Set(String), symbols : Set(String)) : String
+      needed = [] of String
+      found.each do |name|
+        if path = STDLIB_REQUIRES[name]?
+          needed << "require \"#{path}\""
+        end
+      end
+      if found.includes?("BigDecimal")
+        needed << BIG_DECIMAL
+      end
+      EXTRA_SHIM_TRIGGERS.each do |trigger|
+        next unless found.includes?(trigger)
+        shim = EXTRA_SHIMS[trigger]?
+        needed << shim if shim && !needed.includes?(shim)
+      end
       if found.includes?("__to_sym")
-        symbols = SymbolCollector.new.walk(ast)
-        needed << dynamic_symbol_shim(symbols)
+        needed << dynamic_symbol_shim(symbols.to_a)
       end
       found.each do |name|
         shim = BY_METHOD[name]?
-        needed << shim if shim && !needed.includes?(shim)
+        next unless shim
+        # Two conditions often select the same multi-method shim.
+        next if needed.includes?(shim)
+        needed << shim
       end
+      needed.join("\n\n")
+    end
+
+    def self.inject(source : String, ast : Crystal::ASTNode) : String
+      found, symbols = find(ast)
+      needed = source_for(found, symbols)
       return source if needed.empty?
-      needed.join("\n\n") + "\n" + source
+      needed + "\n" + source
     end
 
     def self.dynamic_symbol_shim(symbols : Array(String)) : String
@@ -488,6 +754,22 @@ module Railcar
       lines << "  end"
       lines << "end"
       lines.join("\n")
+    end
+
+    class DefNameFinder < Crystal::Visitor
+      getter? found = false
+
+      def initialize(@name : String)
+      end
+
+      def visit(node : Crystal::ASTNode)
+        true
+      end
+
+      def visit(node : Crystal::Def)
+        @found = true if node.name == @name
+        true
+      end
     end
 
     # Every symbol literal in the program, with Crystal's leading colon

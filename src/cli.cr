@@ -93,7 +93,8 @@ end
 # The translation pipeline, shared by single-file and project modes.
 def transpile(source : String, path : String, observations_path : String?,
               annotations_path : String?, requires : Railcar::RequireRewriter? = nil,
-              keyword_defs : {Set(String), Bool} = {Set(String).new, false}) : String
+              keyword_defs : {Set(String), Bool} = {Set(String).new, false},
+              shim_collector : {Set(String), Set(String)}? = nil) : String
   Railcar::Notes.reset
 
   ast = Railcar::PrismTranslator.translate(source, path)
@@ -103,8 +104,20 @@ def transpile(source : String, path : String, observations_path : String?,
 
   emitted = Railcar::Comments.emit(ast)
   emitted = Railcar::Prelude.inject(emitted, context.observed_classes)
-  emitted = Railcar::Shims.inject(emitted, ast)
-  formatted = Crystal.format(emitted) rescue emitted
+  if collector = shim_collector
+    # Project mode writes one shared shim file instead of prepending the same
+    # core-type extensions to every emitted file.
+    found, symbols = Railcar::Shims.find(ast)
+    found.each { |name| collector[0] << name }
+    symbols.each { |symbol| collector[1] << symbol }
+  else
+    emitted = Railcar::Shims.inject(emitted, ast)
+  end
+  formatted = if ENV["RAILCAR_NO_FORMAT"]?
+                emitted
+              else
+                Crystal.format(emitted) rescue emitted
+              end
 
   # Crystal's formatter rewrites `def f; yield; end` into `def f(&)`, and an
   # anonymous block argument makes the block *required* -- so a Ruby method that
@@ -234,6 +247,9 @@ if idx = ARGV.index("--project")
     # Unparseable files already report a stub when transpiled below.
   end
 
+  project_found = Set(String).new
+  project_symbols = Set(String).new
+  shim_collector = {project_found, project_symbols}
   written = 0
   entries.each do |entry|
     path = entry[0]
@@ -244,7 +260,7 @@ if idx = ARGV.index("--project")
     rewriter = Railcar::RequireRewriter.new(files, relative)
     crystal = begin
       transpile(File.read(path), path, observations_path, annotations_path, rewriter,
-        {project_keywords, project_initialize_keywords})
+        {project_keywords, project_initialize_keywords}, shim_collector)
     rescue ex
       STDERR.puts "railcar: parse failed: #{path}: #{ex.message}"
       "# railcar: could not parse #{path}\n"
@@ -297,6 +313,44 @@ if idx = ARGV.index("--project")
     merged = lines[0, insertion] + additions.map { |a| a + "\n" } + lines[insertion..]
     File.write(path, merged.join("\n"))
   end
+
+  # Shims extend Crystal core types and define Railcar helpers. Putting them in
+  # every emitted file defines the same extensions dozens of times; write one
+  # shared file and require it from each translated file instead.
+  shim_source = Railcar::Shims.source_for(project_found, project_symbols)
+  unless shim_source.empty?
+    shim_name = "__railcar_shims"
+    File.write(File.join(out_dir, "#{shim_name}.cr"), shim_source + "\n")
+    entries.each do |entry|
+      relative = entry[1]
+      path = File.join(out_dir, relative + ".cr")
+      next unless File.exists?(path)
+      content = File.read(path)
+      depth = relative.count('/')
+      prefix = depth.zero? ? "./" : "../" * depth
+      require_line = "require \"#{prefix}#{shim_name}\""
+      next if content.includes?(require_line)
+      lines = content.lines
+      insertion = lines.index { |l| !l.strip.empty? && !l.strip.starts_with?("#") } || 0
+      merged = lines[0, insertion] + [require_line + "\n"] + lines[insertion..]
+      File.write(path, merged.join("\n"))
+    end
+  end
+
+  # On macOS volumes that emulate extended attributes with AppleDouble files,
+  # writing each source can leave `._name` metadata siblings (including one for
+  # each directory). They are not part of the generated project and make file
+  # counts and globs noisy, so remove them after the tree is complete.
+  Dir.glob(File.join(out_dir, "**", "._*"),
+    match: File::MatchOptions.glob_default | File::MatchOptions::DotFiles).each do |sidecar|
+    File.delete(sidecar)
+  rescue
+  end
+  # The output directory itself was created in its parent; macOS also writes a
+  # `._<dirname>` metadata sibling for it.
+  expanded_out = File.expand_path(out_dir)
+  parent_sidecar = File.join(File.dirname(expanded_out), "._#{File.basename(expanded_out)}")
+  File.delete(parent_sidecar) if File.file?(parent_sidecar)
 
   STDERR.puts "railcar: wrote #{written} file(s) to #{out_dir}"
   exit 0

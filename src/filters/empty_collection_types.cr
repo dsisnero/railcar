@@ -22,6 +22,7 @@
 # happily coerce whatever flows in.
 
 require "compiler/crystal/syntax"
+require "./types"
 require "../generator/translation_notes"
 require "../generator/prelude"
 
@@ -126,6 +127,35 @@ module Railcar
       @hash_keys = {} of {UInt64, String} => String
       @hash_values = {} of {UInt64, String} => String
       @scope = 0_u64
+      @type_stack = [] of String
+      @type_scopes = {} of String => UInt64
+      @next_type_scope = 0_u64
+      @ivar_scope = 0_u64
+      @const_types = {} of String => String
+      @annotated_keys = Set({UInt64, String}).new
+      @aliases = {} of String => String
+      @unresolved = {} of {UInt64, String} => Crystal::ASTNode
+      @next_tap = 0
+    end
+
+    private def resolve_var(name : String) : String
+      @aliases[name]? || name
+    end
+
+    # Instance variables belong to their enclosing type. Two classes with a
+    # `@tokens` (Parser's array of token pairs, Tokenizer's array of lines)
+    # must not share evidence; key each by the type's name path.
+    private def with_type_scope(node : Crystal::ASTNode, names : Array(String), &)
+      @type_stack.concat(names)
+      path = @type_stack.join("::")
+      previous = @ivar_scope
+      @ivar_scope = @type_scopes[path] ||= begin
+        @next_type_scope += 1
+        @next_type_scope
+      end
+      yield
+      @ivar_scope = previous
+      names.size.times { @type_stack.pop }
     end
 
     # --- collection ---
@@ -158,6 +188,10 @@ module Railcar
         # Walk the value before inferring it: `@xs = items.map { |i| row = f(i);
         # row }` only has a type once `row` has been collected.
         collect(node.value)
+        if (path = node.target.as?(Crystal::Path)) &&
+           (const_type = infer_type(node.value))
+          @const_types[path.names.join("::")] = const_type
+        end
         note_local_type(node.target, node.value)
       when Crystal::OpAssign
         # `attrs ||= {}` both writes an empty literal and provides evidence.
@@ -171,11 +205,41 @@ module Railcar
           record_append(target, node.value)
         end
       when Crystal::Call
+        block = node.block
+        if node.name == "tap" && block && block.args.size == 1 &&
+           !block.args[0].name.empty? &&
+           (obj = node.obj) && empty_collection?(obj)
+          # `[].tap { |table| table[k] = v }` is how Ruby builds lookup
+          # tables. Treat the block parameter as the literal's variable so the
+          # writes inside the block give the literal its element/value type.
+          @next_tap += 1
+          synthetic = "__tap#{@next_tap}"
+          param = block.args[0].name
+          previous = @aliases[param]?
+          @aliases[param] = synthetic
+          collect(block.body)
+          if previous
+            @aliases[param] = previous
+          else
+            @aliases.delete(param)
+          end
+          @pending << Pending.new(literal: obj, scope: @scope, name: synthetic)
+          return
+        end
         record_call(node)
         collect(node.obj)
         node.args.each { |a| collect(a) }
         node.named_args.try &.each { |na| collect(na.value) }
-        collect(node.block.try &.body)
+        if block && block.args.size == 1 && !block.args[0].name.empty?
+          if receiver = node.obj
+            if receiver_type = infer_type(receiver)
+              if item_type = collection_item_type(receiver_type)
+                @evidence[{@scope, block.args[0].name}] ||= item_type
+              end
+            end
+          end
+        end
+        collect(block.try &.body)
       when Crystal::Expressions
         node.expressions.each { |e| collect(e) }
       when Crystal::Block
@@ -184,8 +248,10 @@ module Railcar
         collect(node.def.body)
       when Crystal::VisibilityModifier
         collect(node.exp)
-      when Crystal::ClassDef, Crystal::ModuleDef
-        collect(node.body)
+      when Crystal::ClassDef
+        with_type_scope(node, node.name.names) { collect(node.body) }
+      when Crystal::ModuleDef
+        with_type_scope(node, node.name.names) { collect(node.body) }
       when Crystal::TypeDeclaration
         declaration = node.as(Crystal::TypeDeclaration)
         name = case target = declaration.var
@@ -194,7 +260,9 @@ module Railcar
         if name
           type = declaration.declared_type.to_s
           unless type == Railcar::Prelude::ANY
-            @evidence[{0_u64, name}] ||= type
+            key = {@ivar_scope, name}
+            @evidence[key] ||= type
+            @annotated_keys << key
           end
         end
         collect(declaration.value) if declaration.value
@@ -237,7 +305,7 @@ module Railcar
             when Crystal::Var
               {@scope, target.name}
             when Crystal::InstanceVar, Crystal::ClassVar
-              {0_u64, target.name}
+              {@ivar_scope, target.name}
             else
               return
             end
@@ -283,7 +351,7 @@ module Railcar
       when Crystal::Var
         @pending << Pending.new(literal: value, scope: @scope, name: target.name)
       when Crystal::InstanceVar, Crystal::ClassVar
-        @pending << Pending.new(literal: value, scope: 0_u64, name: target.name)
+        @pending << Pending.new(literal: value, scope: @ivar_scope, name: target.name)
       end
     end
 
@@ -302,16 +370,20 @@ module Railcar
     private def record_index_write(obj : Crystal::ASTNode, key_node : Crystal::ASTNode,
                                    value : Crystal::ASTNode) : Nil
       key = case obj
-            when Crystal::Var                            then {@scope, obj.name}
-            when Crystal::InstanceVar, Crystal::ClassVar then {0_u64, obj.name}
+            when Crystal::Var                            then {@scope, resolve_var(obj.name)}
+            when Crystal::InstanceVar, Crystal::ClassVar then {@ivar_scope, obj.name}
             else
               return
             end
       if value_type = infer_type(value)
-        @hash_values[key] ||= value_type
-        @evidence[key] ||= value_type
-        @append_evidence[key] ||= value_type
+        @hash_values[key] = @hash_values[key]? ? merge_type(@hash_values[key], value_type) : value_type
+        unless @annotated_keys.includes?(key)
+          @evidence[key] = @evidence[key]? ? merge_type(@evidence[key], value_type) : value_type
+        end
+        @append_evidence[key] = @append_evidence[key]? ? merge_type(@append_evidence[key], value_type) : value_type
         @append_keys << key
+      else
+        @unresolved[key] ||= value
       end
       if key_type = infer_type(key_node)
         @hash_keys[key] ||= key_type
@@ -320,17 +392,53 @@ module Railcar
 
     private def record_append(obj : Crystal::ASTNode, value : Crystal::ASTNode) : Nil
       key = case obj
-            when Crystal::Var                            then {@scope, obj.name}
-            when Crystal::InstanceVar, Crystal::ClassVar then {0_u64, obj.name}
+            when Crystal::Var                            then {@scope, resolve_var(obj.name)}
+            when Crystal::InstanceVar, Crystal::ClassVar then {@ivar_scope, obj.name}
             else
               return
             end
 
       if type = infer_type(value)
-        @evidence[key] ||= type
-        @append_evidence[key] ||= type
+        unless @annotated_keys.includes?(key)
+          @evidence[key] = @evidence[key]? ? merge_type(@evidence[key], type) : type
+        end
+        @append_evidence[key] = @append_evidence[key]? ? merge_type(@append_evidence[key], type) : type
         @append_keys << key
+      else
+        @unresolved[key] ||= value
       end
+    end
+
+    # Flatten two top-level union type strings without splitting inside a
+    # generic argument (`Hash(String | Nil, Int32)` is one member).
+    private def merge_type(a : String, b : String) : String
+      parts = (top_level_union(a) + top_level_union(b)).uniq
+      parts.join(" | ")
+    end
+
+    private def top_level_union(type : String) : Array(String)
+      parts = [] of String
+      current = String::Builder.new
+      depth = 0
+      type.each_char do |char|
+        case char
+        when '(' then depth += 1; current << char
+        when ')' then depth -= 1; current << char
+        when '|'
+          if depth == 0
+            part = current.to_s.strip
+            parts << part unless part.empty?
+            current = String::Builder.new
+          else
+            current << char
+          end
+        else
+          current << char
+        end
+      end
+      part = current.to_s.strip
+      parts << part unless part.empty?
+      parts
     end
 
     # `if cond then call else [] end` -- the empty branch is whatever the other
@@ -377,23 +485,79 @@ module Railcar
       case node
       when Crystal::StringLiteral, Crystal::StringInterpolation then "String"
       when Crystal::SymbolLiteral                               then "Symbol"
+      when Crystal::RegexLiteral                                then "Regex"
       when Crystal::BoolLiteral                                 then "Bool"
       when Crystal::NumberLiteral                               then number_type(node)
       when Crystal::ArrayLiteral
+        if node.elements.empty?
+          if of = node.of
+            return "Array(#{of})"
+          end
+          return nil
+        end
         element = common_type(node.elements)
         element ? "Array(#{element})" : nil
       when Crystal::HashLiteral
+        if node.entries.empty?
+          if of = node.of
+            return "Hash(#{of.key}, #{of.value})"
+          end
+          return nil
+        end
         keys = common_type(node.entries.map(&.key))
         values = common_type(node.entries.map(&.value))
         keys && values ? "Hash(#{keys}, #{values})" : nil
       when Crystal::Path
-        node.names.last
+        name = node.names.join("::")
+        @const_types[name]? || @const_types[node.names.last]? || node.names.last
       when Crystal::Var
-        @evidence[{@scope, node.name}]?
+        @evidence[{@scope, resolve_var(node.name)}]?
       when Crystal::InstanceVar, Crystal::ClassVar
-        @evidence[{0_u64, node.name}]?
+        @evidence[{@ivar_scope, node.name}]?
+      when Crystal::If, Crystal::Unless
+        types = [] of String
+        if then_type = infer_type(node.then)
+          types << then_type
+        end
+        if else_type = infer_type(node.else)
+          types << else_type
+        end
+        types.empty? ? nil : types.uniq.join(" | ")
+      when Crystal::Expressions
+        tail = tail(node)
+        tail == node ? nil : infer_type(tail)
+      when Crystal::Not
+        "Bool"
       when Crystal::Call
         infer_call(node)
+      end
+    end
+
+    # Element type(s) yielded by `.each` over an Array or Range union. Used to
+    # seed a block parameter so `segments = []; collection.each { |item|
+    # segments << item }` gets a concrete element type rather than Railcar::Any.
+    private def collection_item_type(type : String) : String?
+      parsed = Types.parse_type(type)
+      return nil unless parsed
+      parts = [] of String
+      collect_container_elements(parsed, parts)
+      parts = parts.uniq
+      parts.empty? ? nil : parts.join(" | ")
+    rescue
+      nil
+    end
+
+    private def collect_container_elements(node : Crystal::ASTNode, result : Array(String)) : Nil
+      case node
+      when Crystal::Union
+        node.types.each { |member| collect_container_elements(member, result) }
+      when Crystal::Generic
+        name = node.name.to_s
+        if name == "Array" && node.type_vars.size == 1
+          result << node.type_vars[0].to_s
+        elsif name == "Range" && node.type_vars.size == 2
+          node.type_vars.each { |member| result << member.to_s unless member.to_s == "Nil" }
+        end
       end
     end
 
@@ -402,6 +566,7 @@ module Railcar
       if node.name == "new" && (obj = node.obj).is_a?(Crystal::Path)
         return obj.as(Crystal::Path).names.last
       end
+      return infer_type(node.obj.not_nil!) if node.name == "tap" && node.obj
 
       case node.name
       # map/collect return an Array of whatever the block returns.
@@ -427,8 +592,23 @@ module Railcar
            "reverse", "ljust", "rjust", "center", "chomp"
         "String"
       else
-        # Last resort: what this method was observed to return.
-        @returns[node.name]?
+        # Last resort: what this method was observed to return. Observation
+        # returns are keyed by method name alone, so only trust them for a
+        # bare/self call; using the global bucket for `ss.scan` mixes unrelated
+        # classes' String/Array return shapes into one absurd union.
+        obj = node.obj
+        self_call = obj.nil? || (obj.is_a?(Crystal::Var) && obj.as(Crystal::Var).name == "self")
+        if self_call
+          return @returns[node.name]?
+        end
+        if obj && infer_type(obj) == "StringScanner"
+          case node.name
+          when "scan", "getch", "check" then return "String | Nil"
+          when "scan_byte", "peek_byte" then return "Int32 | Nil"
+          when "skip_until", "skip"     then return "Int32 | Nil"
+          end
+        end
+        nil
       end
     end
 
@@ -469,7 +649,8 @@ module Railcar
 
     private def common_type(nodes : Array(Crystal::ASTNode)) : String?
       types = nodes.compact_map { |n| infer_type(n) }.uniq
-      types.size == 1 ? types.first : nil
+      return nil if types.empty?
+      types.size == 1 ? types.first : types.join(" | ")
     end
 
     # --- application ---
@@ -477,6 +658,7 @@ module Railcar
     def apply_types : Nil
       @pending.each do |pending|
         key = {pending.scope, pending.name}
+        resolve_unresolved(key)
         type = @evidence[key]?
 
         if pending.literal.is_a?(Crystal::HashLiteral)
@@ -508,15 +690,15 @@ module Railcar
 
         case literal = pending.literal
         when Crystal::ArrayLiteral
-          element = base.starts_with?("Array(") && base.ends_with?(")") ? base.byte_slice(6, base.bytesize - 7) : base
+          if !@annotated_keys.includes?(key) && (appended = @append_evidence[key]?)
+            element = appended
+          else
+            element = base.starts_with?("Array(") && base.ends_with?(")") ? base.byte_slice(6, base.bytesize - 7) : base
+          end
           if !literal.elements.empty?
             # Only widen a non-empty literal when this variable is appended to
             # and the literal's own element type differs from the append type.
             next unless @append_keys.includes?(key)
-            appended = @append_evidence[key]?
-            if appended
-              element = appended.starts_with?("Array(") && appended.ends_with?(")") ? appended.byte_slice(6, appended.bytesize - 7) : appended
-            end
             if own = common_type(literal.elements)
               element = "#{element} | #{own}" unless element == own || element.split(" | ").includes?(own)
             end
@@ -530,10 +712,40 @@ module Railcar
           end
         end
       end
+      resolve_all_unresolved
+    end
+
+    private def resolve_unresolved(key : {UInt64, String}) : Nil
+      node = @unresolved[key]?
+      return unless node
+      type = infer_type(node)
+      return unless type
+      @evidence[key] ||= type
+      @hash_values[key] ||= type
+      @append_evidence[key] ||= type
+      @append_keys << key
+      @unresolved.delete(key)
+    end
+
+    private def resolve_all_unresolved : Nil
+      8.times do
+        break if @unresolved.empty?
+        changed = false
+        keys = @unresolved.keys
+        keys.each do |key|
+          before = @unresolved.size
+          resolve_unresolved(key)
+          changed = true if @unresolved.size != before
+        end
+        break unless changed
+      end
     end
 
     # A type annotation is an AST fragment, so parse the string form back.
     private def type_node(type : String) : Crystal::ASTNode
+      if parsed = Types.parse_type(type)
+        return parsed
+      end
       Crystal::Parser.parse(type).as(Crystal::ASTNode)
     rescue
       Crystal::Path.new("String")

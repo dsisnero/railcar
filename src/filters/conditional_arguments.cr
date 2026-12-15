@@ -24,16 +24,7 @@ module Railcar
     @counter = 0
 
     def transform(node : Crystal::Expressions) : Crystal::ASTNode
-      statements = [] of Crystal::ASTNode
-
-      node.expressions.each do |statement|
-        hoisted = [] of Crystal::ASTNode
-        cleaned = Hoist.new(hoisted, self).transform(statement)
-        statements.concat(hoisted)
-        statements << cleaned
-      end
-
-      Crystal::Expressions.new(statements)
+      Hoist.new(([] of Crystal::ASTNode), self).transform(node)
     end
 
     def next_name : String
@@ -43,6 +34,21 @@ module Railcar
 
     class Hoist < Crystal::Transformer
       def initialize(@hoisted : Array(Crystal::ASTNode), @outer : ConditionalArguments)
+      end
+
+      # Every expression list is its own statement scope. Hoisting into the
+      # enclosing list would move a method's temporary to the top level (or a
+      # block's temporary outside the block), leaving its inputs undefined
+      # where the temporary is used.
+      def transform(node : Crystal::Expressions) : Crystal::ASTNode
+        statements = [] of Crystal::ASTNode
+        node.expressions.each do |statement|
+          inner = [] of Crystal::ASTNode
+          cleaned = Hoist.new(inner, @outer).transform(statement)
+          statements.concat(inner)
+          statements << cleaned
+        end
+        Crystal::Expressions.new(statements)
       end
 
       def transform(node : Crystal::Call) : Crystal::ASTNode
@@ -55,14 +61,71 @@ module Railcar
         node
       end
 
-      # A block body is its own statement list: hoisting into the enclosing one
-      # would move an assignment outside the block's scope, leaving block
-      # parameters undefined where the temporary is used.
+      # A block body is its own statement list.
       def transform(node : Crystal::Block) : Crystal::Block
-        inner = [] of Crystal::ASTNode
-        cleaned = Hoist.new(inner, @outer).transform(node.body)
-        node.body = inner.empty? ? cleaned : Crystal::Expressions.new(inner + [cleaned])
+        node.body = scope(node.body)
         node
+      end
+
+      def transform(node : Crystal::Def) : Crystal::ASTNode
+        node.body = scope(node.body)
+        node
+      end
+
+      def transform(node : Crystal::If) : Crystal::ASTNode
+        node.cond = node.cond.transform(self).as(Crystal::ASTNode)
+        node.then = scope(node.then)
+        node.else = scope(node.else)
+        node
+      end
+
+      def transform(node : Crystal::Unless) : Crystal::ASTNode
+        node.cond = node.cond.transform(self).as(Crystal::ASTNode)
+        node.then = scope(node.then)
+        node.else = scope(node.else)
+        node
+      end
+
+      def transform(node : Crystal::While) : Crystal::ASTNode
+        node.cond = node.cond.transform(self).as(Crystal::ASTNode)
+        node.body = scope(node.body)
+        node
+      end
+
+      def transform(node : Crystal::Until) : Crystal::ASTNode
+        node.cond = node.cond.transform(self).as(Crystal::ASTNode)
+        node.body = scope(node.body)
+        node
+      end
+
+      def transform(node : Crystal::Case) : Crystal::ASTNode
+        node.cond = node.cond.try(&.transform(self)).try(&.as(Crystal::ASTNode))
+        node.whens.each do |when_node|
+          when_node.body = scope(when_node.body)
+        end
+        node.else = scope(node.else)
+        node
+      end
+
+      def transform(node : Crystal::ExceptionHandler) : Crystal::ASTNode
+        node.body = scope(node.body)
+        node.rescues.try &.each do |rescue_node|
+          rescue_node.body = scope(rescue_node.body)
+        end
+        node.else = node.else.try { |else_body| scope(else_body) }
+        node.ensure = node.ensure.try { |ensure_body| scope(ensure_body) }
+        node
+      end
+
+      def transform_scope(body : Crystal::ASTNode?) : Crystal::ASTNode?
+        return nil unless body
+        inner = [] of Crystal::ASTNode
+        cleaned = Hoist.new(inner, @outer).transform(body)
+        inner.empty? ? cleaned : Crystal::Expressions.new(inner + [cleaned])
+      end
+
+      private def scope(body : Crystal::ASTNode?) : Crystal::ASTNode
+        transform_scope(body) || Crystal::Nop.new.as(Crystal::ASTNode)
       end
 
       # Array and hash literals hit the same parser rule.

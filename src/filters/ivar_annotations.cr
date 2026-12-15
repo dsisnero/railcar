@@ -83,10 +83,20 @@ module Railcar
 
       declarations = [] of Crystal::ASTNode
       vars.each do |name, type|
-        ivar = name.starts_with?("@") ? name : "@#{name}"
-        declaration = Crystal::TypeDeclaration.new(
-          Crystal::InstanceVar.new(ivar),
-          Crystal::Parser.parse(type).as(Crystal::ASTNode))
+        declared_type = Crystal::Parser.parse(type).as(Crystal::ASTNode)
+        declaration = if name.starts_with?("@@")
+                        # A class variable whose type is not nilable needs an
+                        # initializer; uninitialized keeps the assertion while
+                        # the class body's real assignment runs at load time.
+                        Crystal::UninitializedVar.new(
+                          Crystal::ClassVar.new(name),
+                          declared_type).as(Crystal::ASTNode)
+                      else
+                        ivar = name.starts_with?("@") ? name : "@#{name}"
+                        Crystal::TypeDeclaration.new(
+                          Crystal::InstanceVar.new(ivar),
+                          declared_type).as(Crystal::ASTNode)
+                      end
 
         loc = node.location
         file = loc.try(&.filename).try(&.to_s) || ""
@@ -94,7 +104,7 @@ module Railcar
           loc.try(&.line_number) || 0, loc.try(&.column_number) || 0)
         Notes.tag(declaration, note)
 
-        declarations << declaration.as(Crystal::ASTNode)
+        declarations << declaration
       end
 
       body.expressions = declarations + body.expressions

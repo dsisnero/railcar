@@ -118,7 +118,7 @@ describe Railcar::RubyMethods do
 
   it "routes no-capture regex scan through the String helper" do
     ruby_methods(%(s.scan(/w+/))).should contain "Railcar.__scan(s, /w+/)"
-    ruby_methods(%(s.scan(/(a)/))).should contain "s.scan(/(a)/)"
+    ruby_methods(%(s.scan(/(a)/))).should contain "Railcar.__scan_captures(s, /(a)/)"
   end
 
   it "routes multi-character padding through the padding helpers" do
@@ -159,5 +159,9 @@ describe Railcar::RubyMethods do
     result = ruby_methods("def lines\n  []\nend\ncell.lines")
     result.should contain "cell.lines"
     result.should_not contain "__lines"
+  end
+
+  it "lowers Integer with an explicit base" do
+    ruby_methods(%(Integer(markup, 10))).should contain "markup.to_i(10)"
   end
 end
