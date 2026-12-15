@@ -88,8 +88,11 @@ feature it replaces and any divergence. Irreducible runtime metaprogramming
 (`define_singleton_method`, `instance_eval`, `instance_variable_get`) belongs
 here, not in the translator as a silent approximation.
 
-Do not hide a mismatch in a shim: `verify` must still compare Ruby and Crystal
-stdout, and remaining `T000` markers should be listed in `notes.md`.
+Shims are debt, not the objective. Prefer generating idiomatic Crystal; only add
+a shim for a documented porting gap, and do not use one to emulate Ruby quirks at
+the cost of clean Crystal. For behavior a port deliberately keeps, `verify` must
+still compare Ruby and Crystal stdout, and remaining `T000` markers plus shim
+divergences should be listed in `notes.md`.
 
 ## Collection typing guidance
 

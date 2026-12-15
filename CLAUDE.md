@@ -9,6 +9,15 @@ A Ruby → Crystal transpiler, forked from
 into one of six languages; this fork has one target — Crystal — and a larger
 goal: **any Ruby**, not just Rails. Distributed as a Crystal shard.
 
+The objective is **not** to preserve Ruby semantics or emulate a Ruby runtime.
+It is to transpile Ruby into **idiomatic, best-practice Crystal as much as
+possible**: typed data structures, modules, structs/classes, properties,
+immutable strings/builders, Crystal standard-library APIs, and explicit static
+types. Ruby is the source language and a behavioral reference only for
+compatibility that is deliberately kept. When Ruby behavior conflicts with
+Crystal best practice, emit idiomatic Crystal, document the intentional
+divergence, and add a compatibility shim only when a real port needs it.
+
 ## Commands
 
 ```bash
@@ -39,15 +48,27 @@ committed.
 
 ## Principles
 
-1. **Never abort on valid Ruby.** Emit the best approximation and mark it.
-2. **Never be silently wrong.** A marker costs a reader ten seconds; a silent
-   miscompile costs a day.
-3. **Evidence beats guessing.** The code, runtime observations, then the
+1. **Idiomatic Crystal first.** Ruby is input, not the target mental model.
+   Prefer native Crystal types, modules, structs/classes, enums, properties,
+   typed collections, immutable strings/builders, and stdlib APIs over
+   Ruby-style dynamic behavior. Rename/lower first, shim only for a documented
+   porting gap.
+2. **Never abort on valid Ruby.** Emit the best Crystal approximation and mark
+   it.
+3. **Never be silently wrong.** A marker costs a reader ten seconds; a silent
+   miscompile costs a day. Mark both approximations and intentional divergence
+   from Ruby behavior.
+4. **Intentional divergence over Ruby emulation.** Do not grow shims to mimic
+   Ruby quirks, runtime metaprogramming, or dynamic semantics when a clean
+   Crystal design exists. If compatibility is required by a real gem port,
+   prefer a general lowering or idiomatic Crystal abstraction, and record the
+   boundary in the port notes.
+5. **Evidence beats guessing.** The code, runtime observations, then the
    compiler — a guess only with a marker.
-4. **Verify against Ruby, not just the compiler.** Compiling is not behaving.
-5. **Prefer idiomatic Crystal** where Crystal allows it: rename first, shim
-   second, marker last.
-6. One completed behaviour per commit.
+6. **Verify compatibility where it is intended.** Use Ruby as the oracle for
+   versioned gem ports and for behavior we deliberately keep; don't assume Ruby
+   semantics must win over Crystal best practices everywhere else.
+7. One completed behaviour per commit.
 
 ## Session continuity (read this first)
 
@@ -59,17 +80,23 @@ committed.
    failure stage, or `make report`'s per-gem blocker.
 4. Read [`docs/coding-guidelines.md`](docs/coding-guidelines.md) before changing
    a filter — most of it is a list of bugs that already happened once.
+5. Start from the current snapshot and ordered next steps in
+   [`docs/resuming.md#whats-next`](docs/resuming.md#whats-next). The Liquid port
+   status and shim debt live in
+   [`tools/ports/liquid/notes.md`](tools/ports/liquid/notes.md).
 
 ## Commit message
 
 Imperative subject naming the behaviour, then a body that carries what changed,
-**what was discovered**, any divergence from Ruby, and the gate results. A future
-session resumes from the message when it has nothing else. See
-[`docs/pr-workflow.md`](docs/pr-workflow.md).
+**what was discovered**, any intentional divergence from Ruby or idiomatic
+Crystal tradeoff, and the gate results. A future session resumes from the message
+when it has nothing else. See [`docs/pr-workflow.md`](docs/pr-workflow.md).
 
 ## Definition of done
 
-A change is complete when the translation is verified against Ruby, `make test`
-is green, `make conformance` has not regressed, every untranslated construct is
-marked with a reason, and the commit message records what was found — not only
-what was changed. See [`docs/pr-workflow.md`](docs/pr-workflow.md).
+A change is complete when the emitted Crystal compiles and is as idiomatic as the
+Ruby input permits, `make test` and `make lint` are green, `make conformance` has
+not regressed, every untranslated construct or intentional semantic divergence is
+marked with a reason, versioned ports pass `make verify` where behavior is meant
+to match, and the commit message records what was found — not only what was
+changed. See [`docs/pr-workflow.md`](docs/pr-workflow.md).

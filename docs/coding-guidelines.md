@@ -47,12 +47,19 @@ later that is harder to read than the original. Prefer leaving a declaration
 unannotated — Crystal infers from the body and callers — over annotating it
 with `Any`.
 
-## Verify against Ruby, always
+## Idiomatic Crystal first; verify compatibility where intended
 
-Every translation change should be checked by running the same program under
-`ruby` and under the compiled Crystal output. The conformance suite does this
-automatically; do it by hand for one-off fixes. A translation that looks right
-and prints something different is the failure mode this project exists to avoid.
+The target is clean, best-practice Crystal, not a Ruby runtime emulator. Prefer
+native Crystal types, modules, structs/classes, properties, immutable strings or
+`String::Builder`, typed collections, and standard-library APIs. Do not preserve
+Ruby dynamic behavior at the cost of worse Crystal when a direct idiom exists;
+mark any intentional divergence instead.
+
+When compatibility is the goal — versioned gem ports, conformance cases for
+behavior we intend to keep, and one-off fixes to those behaviors — run the same
+program under `ruby` and the compiled Crystal output. The conformance suite does
+this automatically. Do not treat a Ruby-matching shim as the default solution:
+fix the general lowering when possible, and document a port shim when not.
 
 ## Filters
 

@@ -41,22 +41,25 @@ the constructs above:
 make test: 325 examples, 0 failures.
 ```
 
-The body should carry: what changed, **what was discovered**, any divergence
-from Ruby's behaviour, and the gate results. A future session resumes from the
-commit message when it has nothing else.
+The body should carry: what changed, **what was discovered**, any intentional
+divergence from Ruby or idiomatic-Crystal tradeoff, and the gate results. A
+future session resumes from the commit message when it has nothing else.
 
 ## Reviewing a change
 
 Ask, in order:
 
-1. Does it ever abort on valid Ruby?
-2. Does it ever produce compiling code that is silently wrong?
-3. Is every approximation marked, with a reason a reader can act on?
-4. Is the output idiomatic Crystal where Crystal allows it?
-5. Was it verified against Ruby, or only against the compiler?
+1. Is the output idiomatic, best-practice Crystal where Crystal allows it?
+2. Does it ever abort on valid Ruby?
+3. Does it ever produce compiling code that is silently wrong?
+4. Is every approximation or intentional divergence marked, with a reason a
+   reader can act on?
+5. For behavior we intend to keep compatible, was it verified against Ruby —
+   and for other behavior, is the Crystal choice clear and documented?
 
-The second question is the one that matters most. A marker is a debt with an
-address; a silent miscompile is a debt with none.
+Idiomatic Crystal is the goal; a marker is a debt with an address, and a silent
+miscompile is a debt with none. Compatibility shims are a last resort for a
+documented porting gap, not the default way to preserve Ruby semantics.
 
 ## Keeping the repo healthy
 
