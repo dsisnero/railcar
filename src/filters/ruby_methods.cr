@@ -339,6 +339,66 @@ module Railcar
         integer_result = true
       end
 
+      # Ruby's Object.new creates a bare object; Crystal's Object cannot be
+      # instantiated directly. A generated plain subclass keeps Object ancestry
+      # while changing the class identity, so the rewrite is marked.
+      if node.name == "new" && node.args.empty? && node.named_args.nil? &&
+         node.block.nil? && (obj = node.obj).is_a?(Crystal::Path) &&
+         obj.as(Crystal::Path).names == ["Object"]
+        rewritten = Crystal::Call.new(
+          Crystal::Path.new(["Railcar"]), "__object_new", [] of Crystal::ASTNode)
+        rewritten.location = node.location
+        loc = node.location
+        file = loc.try(&.filename).try(&.to_s) || ""
+        note = Notes.record("ObjectNew", file,
+          loc.try(&.line_number) || 0, loc.try(&.column_number) || 0)
+        Notes.tag(rewritten, note)
+        return rewritten
+      end
+
+      # Ruby's Kernel#Array converts a value to an Array: nil -> [], an Array
+      # stays itself, scalars become one-element Arrays. Literal cases emit
+      # real ArrayLiterals so downstream inference sees their element type.
+      if node.obj.nil? && node.name == "Array" && node.args.size == 1 &&
+         node.named_args.nil? && node.block.nil?
+        argument = node.args[0].transform(self).as(Crystal::ASTNode)
+        if argument.is_a?(Crystal::NilLiteral)
+          rewritten = Crystal::ArrayLiteral.new([] of Crystal::ASTNode,
+            of: Crystal::Path.new("Nil")).as(Crystal::ASTNode)
+          rewritten.location = node.location
+          return rewritten
+        elsif argument.is_a?(Crystal::ArrayLiteral)
+          return argument
+        elsif argument.is_a?(Crystal::NumberLiteral) ||
+              argument.is_a?(Crystal::StringLiteral) ||
+              argument.is_a?(Crystal::SymbolLiteral) ||
+              argument.is_a?(Crystal::BoolLiteral) ||
+              argument.is_a?(Crystal::CharLiteral)
+          rewritten = Crystal::ArrayLiteral.new([argument] of Crystal::ASTNode).as(Crystal::ASTNode)
+          rewritten.location = node.location
+          return rewritten
+        else
+          rewritten = Crystal::Call.new(
+            Crystal::Path.new(["Railcar"]), "__array", [argument] of Crystal::ASTNode)
+          rewritten.location = node.location
+          return rewritten
+        end
+      end
+
+      # Ruby's nil.to_i (and to_f) return the numeric zero.
+      if node.obj.is_a?(Crystal::NilLiteral) && node.args.empty? &&
+         node.named_args.nil? && node.block.nil?
+        if node.name == "to_i"
+          rewritten = Crystal::NumberLiteral.new("0").as(Crystal::ASTNode)
+          rewritten.location = node.location
+          return rewritten
+        elsif node.name == "to_f"
+          rewritten = Crystal::NumberLiteral.new("0.0").as(Crystal::ASTNode)
+          rewritten.location = node.location
+          return rewritten
+        end
+      end
+
       if node.obj.nil? && (conversion = CONVERSIONS[node.name]?) &&
          node.args.size == 1 && node.block.nil?
         argument = node.args[0].transform(self).as(Crystal::ASTNode)

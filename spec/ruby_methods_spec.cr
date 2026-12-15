@@ -130,6 +130,12 @@ describe Railcar::RubyMethods do
     ruby_methods(%(s.end_with?("a", "b"))).should contain "Railcar.__ends_with(s, [\"a\", \"b\"])"
   end
 
+  it "lowers Object.new and Kernel#Array conversions" do
+    ruby_methods("Object.new").should contain "Railcar.__object_new"
+    ruby_methods("Array(1)").should contain "[1]"
+    ruby_methods("nil.to_i").should eq "0"
+  end
+
   it "ignores an escaped %% before a literal p" do
     result = ruby_methods(%(format("%%p")))
     result.should contain "%%p"

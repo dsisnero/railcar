@@ -130,6 +130,66 @@ module Railcar
       end
       CRYSTAL
 
+    # Ruby's Object.new and Kernel#Array conversions.
+    OBJECT_NEW = <<-CRYSTAL
+      module Railcar
+        class PlainObject
+        end
+
+        def self.__object_new
+          PlainObject.new
+        end
+      end
+      CRYSTAL
+
+    RUBY_ARRAY = <<-CRYSTAL
+      module Railcar
+        def self.__array(value : Nil)
+          [] of Nil
+        end
+
+        def self.__array(value : Array)
+          value
+        end
+
+        def self.__array(value)
+          [value]
+        end
+      end
+      CRYSTAL
+
+    # Ruby 3.4+/4 prints symbol-keyed Hash entries with label syntax
+    # (`{a: 1}` / `{"with space": 2}`) instead of Crystal's `{:a => 1}`.
+    HASH_INSPECT = <<-CRYSTAL
+      class Hash(K, V)
+        def inspect(io : IO) : Nil
+          io << '{'
+          first = true
+          each do |key, value|
+            io << ", " unless first
+            first = false
+            if key.is_a?(Symbol)
+              name = key.to_s
+              if name.matches?(/\\A[a-zA-Z_]\\w*[!?]?\\z/)
+                io << name << ": "
+              else
+                io << name.inspect << ": "
+              end
+            else
+              key.inspect(io)
+              io << " => "
+            end
+            value.inspect(io)
+          end
+          io << '}'
+        end
+
+        def to_s(io : IO) : Nil
+          inspect(io)
+        end
+      end
+      CRYSTAL
+
     # Ruby's String#scan yields matched Strings; Crystal's yields MatchData.
     STRING_SCAN = <<-CRYSTAL
       module Railcar
@@ -270,7 +330,7 @@ module Railcar
     FROZEN = <<-CRYSTAL
       abstract struct Value
         def frozen?
-          false
+          true
         end
       end
 
@@ -312,6 +372,10 @@ module Railcar
       "__center"      => STRING_PADDING,
       "__ljust"       => STRING_PADDING,
       "__rjust"       => STRING_PADDING,
+      "inspect"       => HASH_INSPECT,
+      "to_s"          => HASH_INSPECT,
+      "__object_new"  => OBJECT_NEW,
+      "__array"       => RUBY_ARRAY,
     }
 
     def self.inject(source : String, ast : Crystal::ASTNode) : String

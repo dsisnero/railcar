@@ -122,6 +122,7 @@ module Railcar
       "RequireGuard"                      => "a Ruby begin/rescue around require was unwrapped and its rescue branch dropped: Crystal resolves require at compile time, so a missing library is a compile error rather than a catchable LoadError, and types cannot be declared inside begin/rescue. The guarded body runs unconditionally",
       "ClassIvar"                         => "a Ruby class-instance variable was emitted as a Crystal @@class variable, because Crystal does not allow instance variables on metaclasses. Crystal class variables are shared with subclasses while Ruby's class-instance variables are not; review if subclasses hold separate state",
       "DynamicRequire"                    => "a dynamic require call has no Crystal equivalent; it was treated as satisfied (true), because Crystal links code at compile time. Any file it would have loaded must be required statically",
+      "ObjectNew"                         => "Object.new was lowered to Railcar::PlainObject.new because Crystal's Object cannot be instantiated directly: ancestry still includes Object, but the runtime class name is Railcar::PlainObject",
     }
 
     # Marker severity for the machine-readable ledger. Kept explicit rather
@@ -133,6 +134,7 @@ module Railcar
       "IncompatibleRegex", "TopLevelInclude", "DynamicRequire", "Autoload",
       "RequireGuard", "XStringNode", "ProcParameterType", "BlockParameterType",
       "TypeFallback", "MethodMissingMacro", "HoistedDef", "ConditionalType",
+      "ObjectNew",
       "CapabilityProbe", "ReservedNilQuestion", "IvarAnnotated", "AttributeType",
       "GlobalVariableReadNode", "ClassVariableReadNode", "ClassVariableWriteNode",
       "NumberedReferenceReadNode", "EmbeddedVariableNode", "WhenNode",
