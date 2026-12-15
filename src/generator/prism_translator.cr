@@ -49,6 +49,64 @@ module Railcar
       new(source, filename).translate(prism_ast)
     end
 
+    # Constant interpolated symbols such as :"dynamic#{1 + 1}" are known at
+    # translation time and can stay real Crystal symbols; only runtime values
+    # fall back to the marked String approximation.
+    private def constant_interpolated_symbol(node : Prism::InterpolatedSymbolNode) : String?
+      out = String.build do |io|
+        node.parts.each do |part|
+          value = constant_string_value(part)
+          return nil unless value
+          io << value
+        end
+      end
+      out
+    end
+
+    private def constant_string_value(node : Prism::Node) : String?
+      case node
+      when Prism::StringNode  then node.value
+      when Prism::IntegerNode then node.value.to_s
+      when Prism::FloatNode   then node.value.to_s
+      when Prism::TrueNode    then "true"
+      when Prism::FalseNode   then "false"
+      when Prism::NilNode     then ""
+      when Prism::EmbeddedStatementsNode
+        statements = node.statements
+        if statements.is_a?(Prism::StatementsNode) && statements.body.size == 1
+          constant_string_value(statements.body[0])
+        end
+      when Prism::StatementsNode
+        constant_string_value(node.body[0]) if node.body.size == 1
+      when Prism::CallNode
+        if node.receiver && node.arg_nodes.size == 1 && node.name.in?("+", "-", "*", "/")
+          left = constant_integer(node.receiver.not_nil!)
+          right = constant_integer(node.arg_nodes[0])
+          if left && right && !(node.name == "/" && right == 0)
+            value = case node.name
+                    when "+" then left + right
+                    when "-" then left - right
+                    when "*" then left * right
+                    else          left // right
+                    end
+            value.to_s
+          end
+        end
+      end
+    end
+
+    private def constant_integer(node : Prism::Node) : Int64?
+      case node
+      when Prism::IntegerNode then node.value
+      when Prism::CallNode
+        if node.name == "-" && node.arg_nodes.empty? && (receiver = node.receiver)
+          if value = constant_integer(receiver.not_nil!)
+            -value
+          end
+        end
+      end
+    end
+
     # Build a table mapping line numbers to byte offsets.
     # Line 1 starts at offset 0; each subsequent line starts
     # after a newline character.
@@ -219,17 +277,21 @@ module Railcar
       when Prism::DefinedNode
         translate_defined(node)
       when Prism::InterpolatedSymbolNode
-        parts = node.parts.map do |part|
-          part.is_a?(Prism::StringNode) ? locate(Crystal::StringLiteral.new(part.as(Prism::StringNode).value), part).as(Crystal::ASTNode) : translate(part)
+        if folded = constant_interpolated_symbol(node)
+          locate(Crystal::SymbolLiteral.new(folded), node)
+        else
+          parts = node.parts.map do |part|
+            part.is_a?(Prism::StringNode) ? locate(Crystal::StringLiteral.new(part.as(Prism::StringNode).value), part).as(Crystal::ASTNode) : translate(part)
+          end
+          # Crystal symbols are compile-time constants with no runtime
+          # equivalent, so an interpolated symbol cannot be produced. The
+          # interpolated *string* is emitted instead: it is the same text, and
+          # most uses are as hash keys or DSL names where that is enough.
+          note = record_note("DynamicSymbol", node)
+          result = locate(Crystal::StringInterpolation.new(parts), node)
+          Notes.tag(result, note)
+          result
         end
-        # Crystal symbols are compile-time constants with no runtime
-        # equivalent, so an interpolated symbol cannot be produced. The
-        # interpolated *string* is emitted instead: it is the same text, and
-        # most uses are as hash keys or DSL names where that is enough.
-        note = record_note("DynamicSymbol", node)
-        result = locate(Crystal::StringInterpolation.new(parts), node)
-        Notes.tag(result, note)
-        result
       when Prism::SourceFileNode
         # Prism is called without a filepath, so the node's own value is empty.
         # The translator knows which file it is reading, which is what Ruby's
@@ -308,7 +370,9 @@ module Railcar
         end
         # --- Collections ---
       when Prism::ArrayNode
-        locate(Crystal::ArrayLiteral.new(node.elements.map { |e| translate(e) }), node)
+        elements = [] of Crystal::ASTNode
+        node.elements.each { |e| elements << translate(e) }
+        locate(Crystal::ArrayLiteral.new(elements), node)
       when Prism::HashNode
         locate(translate_hash(node.elements), node)
       when Prism::KeywordHashNode

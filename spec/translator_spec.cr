@@ -184,6 +184,16 @@ describe Railcar::PrismTranslator do
     end
   end
 
+  describe "interpolated symbols" do
+    it "folds an interpolated symbol whose parts are constants" do
+      translate(%(:"dynamic\#{1 + 1}")).should contain ":dynamic2"
+    end
+
+    it "keeps the marked string fallback for a runtime interpolated symbol" do
+      translate(%(:"dynamic\#{value}")).should_not contain ":\"dynamic"
+    end
+  end
+
   describe "rescue modifier" do
     it "translates a trailing rescue into a begin/rescue expression" do
       result = translate("value = parse(text) rescue nil")

@@ -356,6 +356,24 @@ module Railcar
         return rewritten
       end
 
+      # Ruby's Hash.new(default) has no key type in Crystal; defaulting the key
+      # to the scalar Any union lets the common scalar-keyed case type-check
+      # while keeping the default's value type when it is known.
+      if node.name == "new" && node.args.size == 1 && node.named_args.nil? &&
+         node.block.nil? && (obj = node.obj).is_a?(Crystal::Path) &&
+         obj.as(Crystal::Path).names == ["Hash"]
+        default = node.args[0].transform(self).as(Crystal::ASTNode)
+        value_type = Types.infer(default)
+        value_type = "Railcar::Any" if value_type.nil? || value_type == "Nil"
+        hash_type = Crystal::Generic.new(
+          Crystal::Path.new("Hash"),
+          [Crystal::Path.new(["Railcar", "Any"]).as(Crystal::ASTNode),
+           Crystal::Parser.parse(value_type).as(Crystal::ASTNode)] of Crystal::ASTNode).as(Crystal::ASTNode)
+        rewritten = Crystal::Call.new(hash_type, "new", [default] of Crystal::ASTNode)
+        rewritten.location = node.location
+        return rewritten
+      end
+
       # Ruby's Kernel#Array converts a value to an Array: nil -> [], an Array
       # stays itself, scalars become one-element Arrays. Literal cases emit
       # real ArrayLiterals so downstream inference sees their element type.
@@ -443,6 +461,44 @@ module Railcar
          node.named_args.nil? && node.block.nil?
         if rewritten = rewrite_division(node)
           return rewritten
+        end
+      end
+
+      # `:method.to_proc.call(receiver, *args)` invokes the named method on the
+      # first argument; avoid materializing a Symbol-bearing Proc.
+      if node.name == "call" && (proc_call = node.obj.is_a?(Crystal::Call) ? node.obj.as(Crystal::Call) : nil)
+        if proc_call.name == "to_proc" && proc_call.args.empty? && proc_call.block.nil? &&
+           proc_call.named_args.nil? && (sym = proc_call.obj).is_a?(Crystal::SymbolLiteral) &&
+           !node.args.empty?
+          method_name = sym.as(Crystal::SymbolLiteral).value.lchop(':')
+          rewritten = Crystal::Call.new(
+            node.args[0], method_name,
+            node.args[1..].map(&.as(Crystal::ASTNode)))
+          rewritten.location = node.location
+          return rewritten
+        end
+      end
+
+      # `["a", "b"].map(&:to_sym)` over literal strings can produce compile-time
+      # symbols; a general runtime String#to_sym remains impossible in Crystal.
+      if node.name == "map" && node.args.empty? && (block = node.block) &&
+         block.args.size == 1 && (array = node.obj).is_a?(Crystal::ArrayLiteral)
+        if body = block.body.as?(Crystal::Call)
+          if body.name == "to_sym" && body.args.empty? && body.named_args.nil? &&
+             body.block.nil? && (var = body.obj).is_a?(Crystal::Var) &&
+             var.as(Crystal::Var).name == block.args[0].name
+            elements = array.as(Crystal::ArrayLiteral).elements
+            if !elements.empty? && elements.all?(&.is_a?(Crystal::StringLiteral))
+              symbols = [] of Crystal::ASTNode
+              elements.each do |element|
+                text = element.as(Crystal::StringLiteral).value
+                symbols << Crystal::SymbolLiteral.new(text).as(Crystal::ASTNode)
+              end
+              rewritten = Crystal::ArrayLiteral.new(symbols).as(Crystal::ASTNode)
+              rewritten.location = node.location
+              return rewritten
+            end
+          end
         end
       end
 

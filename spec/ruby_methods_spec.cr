@@ -136,6 +136,15 @@ describe Railcar::RubyMethods do
     ruby_methods("nil.to_i").should eq "0"
   end
 
+  it "folds Symbol#to_proc.call and literal map(&:to_sym)" do
+    ruby_methods(%(:upcase.to_proc.call("hi"))).should eq %("hi".upcase)
+    ruby_methods(%([ "a", "b" ].map(&:to_sym))).should eq "[:a, :b]"
+  end
+
+  it "gives Hash.new(default) a concrete key and value type" do
+    ruby_methods("Hash.new(0)").should contain "Hash(Railcar::Any, Int32).new(0)"
+  end
+
   it "ignores an escaped %% before a literal p" do
     result = ruby_methods(%(format("%%p")))
     result.should contain "%%p"

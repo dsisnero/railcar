@@ -68,7 +68,9 @@ module Railcar
     HASH_SORT = <<-CRYSTAL
       class Hash(K, V)
         def sort : Array(Array(K | V))
-          to_a.sort { |a, b| a[0] <=> b[0] }.map { |pair| [pair[0], pair[1]] of K | V }
+          pairs = [] of Tuple(K, V)
+          each { |key, value| pairs << {key, value} }
+          pairs.sort { |a, b| a[0] <=> b[0] }.map { |pair| [pair[0], pair[1]] of K | V }
         end
       end
       CRYSTAL
@@ -186,6 +188,21 @@ module Railcar
 
         def to_s(io : IO) : Nil
           inspect(io)
+        end
+
+        def to_a : Array(Array(K | V))
+          result = [] of Array(K | V)
+          each { |key, value| result << [key, value] of K | V }
+          result
+        end
+
+        # Ruby's Hash#[] returns the default value for a missing key (or nil
+        # when no default was given); Crystal's []? always returns nil and
+        # ignores the default block installed by Hash.new(default).
+        def []?(key) : V?
+          self[key]
+        rescue KeyError
+          nil
         end
       end
       CRYSTAL
@@ -374,6 +391,8 @@ module Railcar
       "__rjust"       => STRING_PADDING,
       "inspect"       => HASH_INSPECT,
       "to_s"          => HASH_INSPECT,
+      "to_a"          => HASH_INSPECT,
+      "[]?"           => HASH_INSPECT,
       "__object_new"  => OBJECT_NEW,
       "__array"       => RUBY_ARRAY,
     }
