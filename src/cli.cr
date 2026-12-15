@@ -2,42 +2,12 @@ require "./generator/app_generator"
 require "./generator/rbs_generator"
 require "./generator/source_parser"
 require "./generator/prism_translator"
-require "./filters/ruby_methods"
-require "./filters/string_append"
-require "./filters/index_access"
-require "./filters/attribute_reads"
-require "./filters/ivar_annotations"
-require "./filters/require_rewriter"
-require "./filters/method_missing"
-require "./filters/constant_hoist"
-require "./filters/require_guard"
-require "./filters/struct_new"
-require "./filters/reserved_methods"
-require "./filters/conditional_arguments"
-require "./filters/conditional_types"
-require "./filters/hoist_defs"
-require "./filters/recursive_lambdas"
-require "./filters/proc_literals"
-require "./filters/block_params"
-require "./filters/optional_blocks"
-require "./filters/top_level_includes"
-require "./filters/forwardable"
-require "./filters/module_functions"
-require "./filters/class_ivars"
-require "./filters/keyword_arguments"
-require "./filters/argument_casts"
-require "./filters/attribute_types"
-require "./filters/nil_stripping"
-require "./filters/unsupported_stubs"
-require "./filters/empty_collection_types"
-require "./filters/apply_observations"
-require "./filters/parameter_types"
-require "./generator/observation_types"
 require "./generator/prelude"
 require "./generator/shims"
 require "./generator/type_inference"
 require "json"
 require "./generator/comment_emitter"
+require "./pipeline"
 require "compiler/crystal/formatter"
 
 # Ensure Crystal stdlib is findable at runtime for semantic analysis.
@@ -105,66 +75,11 @@ def transpile(source : String, path : String, observations_path : String?,
   Railcar::Notes.reset
 
   ast = Railcar::PrismTranslator.translate(source, path)
-  ast = requires.transform(ast) if requires
-
-  if annotations = annotations_path
-    ast = ast.transform(Railcar::IvarAnnotations.new(Railcar::IvarAnnotations.load(annotations)))
-  end
-
-  # Order matters: keyword folding runs first, or it would rewrite the named
-  # argument in a call that a later pass generated.
-  # Before KeywordArguments: Struct.new(keyword_init: true) must still have its
-  # named argument rather than having it folded into a positional Hash.
-  ast = ast.transform(Railcar::StructNew.new)
-  ast = ast.transform(Railcar::KeywordArguments.new)
-  ast = ast.transform(Railcar::Forwardable.new)
-  ast = ast.transform(Railcar::ModuleFunctions.new)
-  ast = ast.transform(Railcar::ClassIvars.new)
-  ast = ast.transform(Railcar::TopLevelIncludes.new)
-  ast = ast.transform(Railcar::RecursiveLambdas.new)
-  # After RecursiveLambdas so that call-site types are already applied to
-  # recursive lambdas; this pass handles plain lambdas/procs and `->` literals.
-  ast = ast.transform(Railcar::ProcLiterals.new)
-  ast = ast.transform(Railcar::BlockParams.new)
-  ast = ast.transform(Railcar::OptionalBlocks.new)
-  ast = ast.transform(Railcar::MethodMissing.new)
-  # Before ConstantHoist: a require guard wrapping a constant assignment must
-  # be unwrapped first, or the assignments get hoisted out of both branches and
-  # collide.
-  ast = ast.transform(Railcar::RequireGuard.new)
-  ast = ast.transform(Railcar::ConstantHoist.new)
-  ast = ast.transform(Railcar::ReservedMethods.new)
-  ast = ast.transform(Railcar::ConditionalTypes.new)
-  ast = ast.transform(Railcar::HoistDefs.new)
-  ast = ast.transform(Railcar::RubyMethods.new)
-  ast = ast.transform(Railcar::IndexAccess.new)
-  ast = ast.transform(Railcar::AttributeReads.new)
-  # After AttributeReads: a bare `out << x` has to have become `@out` first,
-  # or the assignment this pass emits would write to a local instead.
-  ast = ast.transform(Railcar::StringAppend.new)
-
-  observed_returns = {} of String => String
-  observed_classes = Set(String).new
-  if observations = observations_path
-    loaded = Railcar::ObservationTypes.load(observations)
-    ast = ast.transform(Railcar::ApplyObservations.new(loaded))
-    ast = ast.transform(Railcar::AttributeTypes.new(loaded))
-    observed_returns = loaded.returns
-    observed_classes = loaded.observed_classes
-  end
-
-  ast = Railcar::EmptyCollectionTypes.apply(ast, observed_returns)
-  ast = ast.transform(Railcar::ArgumentCasts.new)
-  ast = ast.transform(Railcar::ParameterTypes.new)
-  ast = ast.transform(Railcar::NilStripping.new)
-  ast = ast.transform(Railcar::UnsupportedStubs.new)
-
-  # Last, deliberately: it inserts assignments into statement lists, and any
-  # later pass that rebuilds an Expressions would undo the hoist.
-  ast = ast.transform(Railcar::ConditionalArguments.new)
+  context = Railcar::Pipeline::Context.load(observations_path, annotations_path, requires)
+  ast = Railcar::Pipeline.apply(ast, context)
 
   emitted = Railcar::Comments.emit(ast)
-  emitted = Railcar::Prelude.inject(emitted, observed_classes)
+  emitted = Railcar::Prelude.inject(emitted, context.observed_classes)
   emitted = Railcar::Shims.inject(emitted, ast)
   formatted = Crystal.format(emitted) rescue emitted
 

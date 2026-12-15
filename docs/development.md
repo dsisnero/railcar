@@ -133,7 +133,10 @@ Summary (full detail in [ARCHITECTURE.md](architecture.md#writing-a-new-filter))
 1. Create `src/filters/my_filter.cr` subclassing `Crystal::Transformer`
 2. Override `transform` for the node types you care about
 3. Add a spec in `spec/filters_spec.cr` or a new file
-4. Wire into the appropriate chain in the relevant generator
+4. Add the pass to `Railcar::Pipeline::PASSES` in `src/pipeline.cr`, declaring
+   any ordering constraints in its `requires` list (do not insert a bare
+   `ast.transform(...)` in `transpile`), and update `spec/pipeline_spec.cr`'s
+   expected chain
 5. If the filter's constructor takes no arguments, register it in `src/cli/ast.cr`'s `FILTERS` map so `railcar-ast --filter MyFilter` works
 
 ## Adding a new spec
