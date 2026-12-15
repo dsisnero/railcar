@@ -73,14 +73,24 @@ rescue Errno::ENOENT => e
   ["", e.message, false]
 end
 
+# Run a program whose stdout is the observable result. Stderr warnings (Ruby
+# literal-condition warnings, for example) are diagnostics, not program output,
+# so they must not enter the oracle comparison.
+def run_program(*cmd)
+  out, err, status = Open3.capture3(*cmd)
+  [out, err, status.success?]
+rescue Errno::ENOENT => e
+  ["", e.message, false]
+end
+
 # Ruby is the oracle.
 def oracle(case_path)
   cached = File.join(EXPECTED_DIR, "#{File.basename(case_path, '.rb')}.txt")
   return File.read(cached) if File.exist?(cached) && !OPTIONS[:update]
 
-  out, ok = run("ruby", case_path)
+  out, err, ok = run_program("ruby", case_path)
   unless ok
-    warn "oracle failed (the case is broken, not the transpiler): #{case_path}\n#{out}"
+    warn "oracle failed (the case is broken, not the transpiler): #{case_path}\n#{out}#{err}"
     return nil
   end
   File.write(cached, out) if OPTIONS[:update] || !File.exist?(cached)
@@ -128,8 +138,8 @@ def evaluate(case_path)
   return Result.new(name: name, stage: :COMPILE, detail: err, degraded: degraded) unless binary
 
   # 3. RUN
-  actual, ok = run(binary, timeout: 60)
-  return Result.new(name: name, stage: :RUN, detail: actual, degraded: degraded) unless ok
+  actual, err, ok = run_program(binary)
+  return Result.new(name: name, stage: :RUN, detail: actual + err, degraded: degraded) unless ok
 
   # 4. MATCH
   return Result.new(name: name, stage: :PASS, degraded: degraded) if normalize(actual) == normalize(expected)

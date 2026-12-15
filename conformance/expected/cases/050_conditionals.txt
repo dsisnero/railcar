@@ -1,4 +1,3 @@
-/Volumes/extreme_ssd/repos/github.com/rubys/railcar/conformance/cases/050_conditionals.rb:54: warning: string literal in condition
 big
 big
 yes
