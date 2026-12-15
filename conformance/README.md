@@ -17,7 +17,15 @@ ruby tools/conformance.rb -f arrays # one family
 ruby tools/conformance.rb -v        # show compiler diagnostics
 ruby tools/conformance.rb --stats   # syntax-coverage census only
 ruby tools/conformance.rb --update  # regenerate expected outputs
+ruby tools/conformance.rb --json    # machine-readable per-case results
+ruby tools/conformance.rb --save-baseline build/conformance-baseline.json
+ruby tools/conformance.rb --baseline build/conformance-baseline.json
 ```
+
+`--baseline` exits 0 when no case moved to an earlier stage than the saved
+baseline (while still printing the current failures), so CI can distinguish
+already-failing cases from regressions. `--json` includes per-case stages,
+details and marker counts.
 
 ## Four stages, reported separately
 

@@ -26,6 +26,7 @@
 
 require "digest"
 require "fileutils"
+require "json"
 require "open3"
 require "optparse"
 require "tmpdir"
@@ -36,7 +37,7 @@ CASES    = File.join(ROOT, "conformance", "cases")
 EXPECTED = File.join(ROOT, "conformance", "expected")
 WORK     = File.join(ROOT, "build", "conformance")
 
-OPTIONS = { jobs: 4, filter: nil, verbose: false, stats_only: false, update: false, dir: CASES }
+OPTIONS = { jobs: 4, filter: nil, verbose: false, stats_only: false, update: false, dir: CASES, json: false, baseline: nil, save_baseline: nil }
 
 OptionParser.new do |o|
   o.banner = "usage: ruby tools/conformance.rb [options]"
@@ -45,6 +46,9 @@ OptionParser.new do |o|
   o.on("-v", "--verbose", "show compiler/runtime diagnostics") { OPTIONS[:verbose] = true }
   o.on("--stats", "report degraded node types and exit") { OPTIONS[:stats_only] = true }
   o.on("--update", "rewrite conformance/expected from the Ruby oracle") { OPTIONS[:update] = true }
+  o.on("--json", "emit machine-readable JSON results") { OPTIONS[:json] = true }
+  o.on("--baseline PATH", "compare current results against a saved JSON baseline") { |v| OPTIONS[:baseline] = File.expand_path(v, ROOT) }
+  o.on("--save-baseline PATH", "write the current JSON baseline to PATH") { |v| OPTIONS[:save_baseline] = File.expand_path(v, ROOT) }
   o.on("-d", "--dir PATH", "case directory (default conformance/cases)") { |v| OPTIONS[:dir] = File.expand_path(v, ROOT) }
   o.on("-h", "--help") { puts o; exit 0 }
 end.parse!
@@ -191,6 +195,50 @@ STAGES = %i[PASS MATCH RUN COMPILE TRANSPILE ORACLE HARNESS].freeze
 counts = Hash.new(0)
 results.each { |r| counts[r.stage] += 1 }
 
+STAGE_RANK = {
+  "PASS" => 5, "MATCH" => 4, "RUN" => 3, "COMPILE" => 2,
+  "TRANSPILE" => 1, "ORACLE" => 0, "HARNESS" => 0,
+}.freeze
+
+payload = {
+  cases: results.size,
+  pass: counts[:PASS],
+  stages: counts.transform_keys(&:to_s),
+  degraded: degraded_total.sort_by { |_, v| -v }.to_h,
+  results: results.sort_by(&:name).map do |r|
+    {
+      name: r.name,
+      stage: r.stage.to_s,
+      detail: r.detail,
+      degraded: r.degraded || {},
+    }
+  end,
+}
+
+regressions = []
+if OPTIONS[:baseline]
+  baseline = JSON.parse(File.read(OPTIONS[:baseline]))
+  baseline_stages = (baseline["results"] || []).to_h { |r| [r["name"], r["stage"]] }
+  results.sort_by(&:name).each do |r|
+    before = baseline_stages[r.name]
+    next unless before
+    if (STAGE_RANK[r.stage.to_s] || 0) < (STAGE_RANK[before] || 0)
+      regressions << { name: r.name, before: before, now: r.stage.to_s }
+    end
+  end
+end
+payload[:regressions] = regressions unless regressions.empty?
+
+if OPTIONS[:save_baseline]
+  File.write(OPTIONS[:save_baseline], JSON.pretty_generate(payload) + "\n")
+end
+
+if OPTIONS[:json]
+  payload[:regressions] = regressions unless regressions.empty?
+  puts JSON.pretty_generate(payload)
+  exit(regressions.empty? && !OPTIONS[:baseline] ? (counts[:PASS] == results.size ? 0 : 1) : (regressions.empty? ? 0 : 1))
+end
+
 puts "Conformance: #{results.size} cases  (#{counts[:PASS]} pass)"
 puts
 STAGES.each do |stage|
@@ -215,6 +263,18 @@ unless degraded_total.empty?
   puts
 end
 
+unless regressions.empty?
+  puts "Regressions against baseline:"
+  regressions.each do |r|
+    puts format("  %-9s %s (was %s)", r[:now], r[:name], r[:before])
+  end
+  puts
+end
+
 pass_rate = (counts[:PASS] * 100.0 / results.size).round(1)
 puts "Pass rate: #{pass_rate}%  (#{counts[:PASS]}/#{results.size})"
-exit(counts[:PASS] == results.size ? 0 : 1)
+if OPTIONS[:baseline]
+  exit(regressions.empty? ? 0 : 1)
+else
+  exit(counts[:PASS] == results.size ? 0 : 1)
+end
