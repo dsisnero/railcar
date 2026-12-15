@@ -146,15 +146,27 @@ One file per component, name-aligned with the source (`my_filter.cr` → `my_fil
 
 ## Roadmap reference
 
-The planned ordering of architectural work is in the most recent conversation context; high-level shape:
+[`plan.md`](plan.md) is the detailed working plan: concrete steps, file
+touchpoints, acceptance tests and sequencing. The high-level shape:
 
-1. Small debt cleanup ✓
-2. Extend semantic analysis to views (thesis move)
-3. Rails pattern filter breadth (scopes, callbacks, enums, polymorphic)
-4. Ruby language breadth (MethodMap rows, more Crystal AST node kinds)
-5. Status-section infrastructure (layout transpilation, per-request flash, configurable DB)
-6. Generated runtime (write Rails semantics once in Crystal, transpile per target)
-7. Framework targets (Phoenix/Django/Next.js) and SFC targets (Svelte/LiveView)
+1. **Compiler foundations (Roundhouse-derived):** an explicit pass manifest
+   with dependency checks, whole-program bounded type inference, a Ruby + RBS
+   runtime source, and a structured marker/verification ledger.
+2. **Semantic conformance breadth:** Array/Hash protocol behavior, control
+   flow/exceptions, dynamic-symbol limits and Crystal-specific lowering such
+   as `String::Builder` for non-escaping append accumulators.
+3. **Rails pattern breadth:** views typed from the shared inference, then
+   scopes, callbacks, enums and polymorphic associations.
+4. **Ruby language breadth:** MethodMap rows and more Crystal AST node kinds.
+5. **Status-section infrastructure:** layout transpilation, per-request flash,
+   configurable DB.
+6. **Generated runtime:** write Ruby/Rails semantics once (Ruby source with
+   RBS sidecars) and transpile per target.
+7. **Framework targets and SFC targets:** deferred until the single-target
+   path and shared runtime are stable.
+
+Roundhouse-specific observations and file pointers are in
+[`roundhouse-notes.md`](roundhouse-notes.md).
 
 ## Why this is hard
 

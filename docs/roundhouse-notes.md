@@ -3,7 +3,8 @@
 [Roundhouse](https://github.com/roundhouse-rb/roundhouse) is the successor to
 Railcar (same lineage: Ruby2js → Juntos → Railcar → Roundhouse). A reference
 checkout lives at `vendor/roundhouse` (gitignored); the notes below are from
-`main` at commit `5119621cf5b744bcc8962cbd03541a2ef4870eb6`.
+`main` at commit `5119621cf5b744bcc8962cbd03541a2ef4870eb6`. How these ideas
+are sequenced into Railcar's work is in [`plan.md`](plan.md).
 
 Roundhouse is Rails-first and multi-target, so most of its Rails lowering is
 out of scope here. Its compiler architecture and verification discipline have
