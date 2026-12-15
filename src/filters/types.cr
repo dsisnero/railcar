@@ -1,16 +1,126 @@
 # Syntax-only type inference shared by lowering passes.
 #
 # Deliberately shallow: only expressions whose Crystal type follows from the
-# shape of the code. Anything else returns nil, and the caller decides what to
-# do about it. This is the common vocabulary, not a type system.
+# shape of the code. The lower-level API reports an explicit Outcome:
+#   - Known(type): proven from syntax, a variable environment, or a harvested
+#     method return
+#   - Unknown: no evidence; callers must not emit a restriction from it
+#   - Bottom: the expression does not return normally (raise/return/break/next),
+#     so it contributes nothing to a union
+# `infer` remains the convenient `String?` view for callers that only need a
+# known type. `Railcar::Any` is never manufactured here; that placeholder is
+# reserved for the marked observation/collection fallback.
 #
-# Used by the recursive-lambda lowering to type Proc parameters, which Ruby
-# leaves untyped and Crystal rejects.
+# Used by the recursive-lambda lowering and the signature fixpoint pass, which
+# Ruby leaves untyped and Crystal rejects.
 
 require "compiler/crystal/syntax"
 
 module Railcar
   module Types
+    enum OutcomeKind
+      Known
+      Unknown
+      Bottom
+    end
+
+    record Outcome, kind : OutcomeKind, type : String? do
+      def self.known(type : String) : Outcome
+        new(OutcomeKind::Known, type)
+      end
+
+      def self.unknown : Outcome
+        new(OutcomeKind::Unknown, nil)
+      end
+
+      def self.bottom : Outcome
+        new(OutcomeKind::Bottom, nil)
+      end
+
+      def known? : Bool
+        @kind.known? && !@type.nil?
+      end
+
+      def bottom? : Bool
+        @kind.bottom?
+      end
+
+      def unknown? : Bool
+        @kind.unknown?
+      end
+    end
+
+    MAX_DEPTH =  16
+    MAX_NODES = 512
+
+    # Combine alternatives (if/case branches, return paths). Bottom paths
+    # vanish; any Unknown alternative makes the result Unknown so callers never
+    # turn missing evidence into a narrow type.
+    def self.combine(outcomes : Array(Outcome)) : Outcome
+      return Outcome.unknown if outcomes.any?(&.unknown?)
+      known = outcomes.select(&.known?).compact_map(&.type)
+      return Outcome.bottom if known.empty? && outcomes.any?(&.bottom?)
+      return Outcome.unknown if known.empty?
+      type = union(known)
+      type ? Outcome.known(type) : Outcome.unknown
+    end
+
+    # Join type expressions, flattening top-level unions while preserving
+    # unions nested inside generic arguments: Hash(Symbol, Int32 | String) is
+    # one alternative.
+    def self.union(types : Enumerable(String)) : String?
+      parts = [] of String
+      types.each do |type|
+        split_top_level(type).each do |part|
+          parts << part unless parts.includes?(part)
+        end
+      end
+      return nil if parts.empty?
+      parts.join(" | ")
+    end
+
+    private def self.split_top_level(type : String) : Array(String)
+      parts = [] of String
+      depth = 0
+      start = 0
+      i = 0
+      while i < type.size
+        char = type[i]
+        case char
+        when '(' then depth += 1
+        when ')' then depth -= 1 if depth > 0
+        when ' '
+          if depth == 0 && type[i, 3]? == " | "
+            parts << type[start...i].strip
+            i += 3
+            start = i
+            next
+          end
+        end
+        i += 1
+      end
+      parts << type[start..].strip
+      parts.reject(&.empty?)
+    end
+
+    # Types carried across inference rounds are bounded so a recursive method
+    # cannot grow a type forever. Over the bound is Unknown (no annotation),
+    # not a guess.
+    def self.bounded(type : String) : String?
+      depth = 0
+      max_depth = 0
+      type.each_char do |char|
+        if char == '('
+          depth += 1
+          max_depth = depth if depth > max_depth
+        elsif char == ')' && depth > 0
+          depth -= 1
+        end
+      end
+      nodes = type.scan(/[A-Za-z_][A-Za-z0-9_:?]*/).size
+      max_depth <= MAX_DEPTH && nodes <= MAX_NODES ? type : nil
+    end
+
     ARITHMETIC = %w[+ - * / % **]
     COMPARISON = %w[< <= > >= == != ===]
     STRINGY    = %w[upcase downcase strip lstrip rstrip capitalize reverse
@@ -27,6 +137,52 @@ module Railcar
     def self.number_type(node : Crystal::NumberLiteral) : String
       raw = node.value
       (raw.includes?('.') || raw.includes?('e') || raw.includes?('E')) ? "Float64" : "Int32"
+    end
+
+    # Outcome of an expression. Control-flow shapes that contribute unknown
+    # paths or Bottom are handled here; leaf shapes reuse the shallow syntax
+    # inference below.
+    def self.analyze(node : Crystal::ASTNode?) : Outcome
+      return Outcome.unknown unless node
+
+      case node
+      when Crystal::Return, Crystal::Break, Crystal::Next
+        Outcome.bottom
+      when Crystal::Expressions
+        return Outcome.unknown if node.expressions.empty?
+        analyze(node.expressions.last)
+      when Crystal::Assign
+        analyze(node.value)
+      when Crystal::If, Crystal::Unless
+        yes = analyze(node.then)
+        else_node = node.else
+        no = else_node.is_a?(Crystal::Nop) || else_node.nil? ? Outcome.known("Nil") : analyze(else_node)
+        combine([yes, no])
+      when Crystal::Case
+        branches = node.whens.map { |w| analyze(w.body) }
+        else_node = node.else
+        branches << (else_node.nil? ? Outcome.known("Nil") : analyze(else_node))
+        combine(branches)
+      when Crystal::ExceptionHandler
+        branches = [] of Outcome
+        branches << analyze(node.body)
+        node.rescues.try &.each { |r| branches << analyze(r.body) }
+        branches << analyze(node.else) if node.else
+        combine(branches)
+      when Crystal::Call
+        if node.name.in?("raise", "fail") &&
+           (node.obj.nil? || (node.obj.is_a?(Crystal::Var) && node.obj.as(Crystal::Var).name == "self"))
+          Outcome.bottom
+        else
+          known_or_unknown(infer(node))
+        end
+      else
+        known_or_unknown(infer(node))
+      end
+    end
+
+    private def self.known_or_unknown(type : String?) : Outcome
+      type ? Outcome.known(type) : Outcome.unknown
     end
 
     # Best-effort type of an expression, or nil.
