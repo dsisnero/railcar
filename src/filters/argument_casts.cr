@@ -137,7 +137,9 @@ module Railcar
         # union were never narrowed to Int32.
         signature = node.args.map do |arg|
           restriction = arg.restriction.try(&.to_s)
-          restriction = nil if restriction && @type_vars.includes?(restriction)
+          if restriction
+            restriction = nil if @type_vars.includes?(restriction) || restriction == "self"
+          end
           restriction || default_type(arg.default_value)
         end
         if @signatures.has_key?(node.name)
@@ -158,7 +160,18 @@ module Railcar
       when Crystal::ModuleDef
         gather(node.body)
       when Crystal::Call
-        gather(node.block.try(&.body))
+        # A `record(Type(T0, T1), ...)` macro's block declares methods using
+        # its generic type parameters; they are type variables, not cast
+        # targets, just like ClassDef#type_vars.
+        if node.name == "record" && (generic = node.args.first?).is_a?(Crystal::Generic)
+          outer = @type_vars
+          vars = generic.as(Crystal::Generic).type_vars.map(&.to_s)
+          @type_vars = outer + vars.to_set
+          gather(node.block.try(&.body))
+          @type_vars = outer
+        else
+          gather(node.block.try(&.body))
+        end
       end
     end
   end
