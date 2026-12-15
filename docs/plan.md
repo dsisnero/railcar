@@ -14,9 +14,14 @@ them with Roundhouse's abort-on-unsupported policy.
 
 ## Current baseline (December 2026)
 
-- `make conformance`: 15/29 cases (MATCH 1, RUN 1, COMPILE 12). The remaining
-  `COMPILE` failures are mostly type inference and Ruby stdlib/semantic gaps.
-- `make test`: 430 examples, 0 failures.
+- `make conformance`: 18/29 cases (all remaining failures are COMPILE; no
+  RUN/MATCH failures). 030_arrays and 060_loops recent passes came from the
+  Array protocol and catch/throw workstreams.
+- `make test`: 454 examples, 0 failures.
+- Landed so far: Workstream 0 (pass manifest), Workstream 1a/1b (outcome model
+  and bounded signature fixpoint), part of 1c (restrictions feeding empty
+  collections, cast skipping), 4a (stdout oracle, JSON/baseline conformance),
+  and Workstream 2a/2b pieces (Array zip/puts/partition/map, catch/throw).
 - Driver gems: `builder`, `terminal-table`, `mustache` and `kramdown` are
   still blocked on inference or Crystal-type shape issues; the blockers are
   printed by `make report`.
