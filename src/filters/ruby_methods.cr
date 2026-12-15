@@ -24,6 +24,33 @@ require "../generator/translation_notes"
 
 module Railcar
   class RubyMethods < Crystal::Transformer
+    @defined_methods = Set(String).new
+    @scanned = false
+
+    def transform(node : Crystal::Expressions) : Crystal::ASTNode
+      unless @scanned
+        @scanned = true
+        finder = DefFinder.new
+        node.accept(finder)
+        @defined_methods = finder.names
+      end
+      node.expressions = node.expressions.map { |e| e.transform(self).as(Crystal::ASTNode) }
+      node
+    end
+
+    private class DefFinder < Crystal::Visitor
+      getter names = Set(String).new
+
+      def visit(node : Crystal::ASTNode)
+        true
+      end
+
+      def visit(node : Crystal::Def)
+        @names << node.name
+        true
+      end
+    end
+
     # Ruby method name → Crystal method name, for calls with no arguments.
     #
     # Caveat: these are renames by name only, applied without receiver type
@@ -213,7 +240,8 @@ module Railcar
       # on an empty splat array (Array(NoReturn)) yields an empty array rather
       # than 0; passing the 0 initial matches Ruby for numeric collections.
       if node.name == "sum" && node.obj && node.args.empty? &&
-         node.named_args.nil? && node.block.nil?
+         node.named_args.nil? && node.block.nil? &&
+         !@defined_methods.includes?("sum")
         node.args = [Crystal::NumberLiteral.new("0").as(Crystal::ASTNode)]
       end
 

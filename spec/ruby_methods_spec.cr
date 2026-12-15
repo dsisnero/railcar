@@ -47,6 +47,11 @@ describe Railcar::RubyMethods do
     result.should_not contain "sum(0)"
   end
 
+  it "does not rewrite a user-defined sum method" do
+    result = ruby_methods("def sum\n  1\nend\nvalue.sum")
+    result.should_not contain "sum(0)"
+  end
+
   it "ignores an escaped %% before a literal p" do
     result = ruby_methods(%(format("%%p")))
     result.should contain "%%p"
