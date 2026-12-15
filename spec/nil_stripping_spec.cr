@@ -51,6 +51,19 @@ describe Railcar::NilStripping do
     source.should contain "@data.not_nil!.upcase"
   end
 
+  it "terminates on a superclass whose short name matches the class" do
+    ast = Crystal::Parser.parse(<<-CR)
+    class StringScanner < ::StringScanner
+      @data : String | Nil
+      def text
+        @data.upcase
+      end
+    end
+    CR
+    source = ast.transform(Railcar::NilStripping.new).to_s
+    source.should contain "@data.not_nil!.upcase"
+  end
+
   it "strips a nilable delegate target" do
     ast = Crystal::Parser.parse(<<-CR)
     class Box

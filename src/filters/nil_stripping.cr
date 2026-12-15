@@ -136,8 +136,13 @@ module Railcar
 
     private def inherited_nullable(node : Crystal::ClassDef) : Set(String)
       names = Set(String).new
+      # Short names can alias a superclass back to itself (`class A < ::A`)
+      # and two classes can repeat a name in different namespaces, so a
+      # superclass walk must stop when it revisits a name.
+      seen = Set(String).new
       current = node.superclass.try(&.to_s.split("::").last)
       while current
+        break unless seen.add?(current)
         if declared = @declared_nullable[current]?
           names.concat(declared)
         end
