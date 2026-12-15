@@ -52,6 +52,37 @@ describe Railcar::RubyMethods do
     result.should_not contain "sum(0)"
   end
 
+  it "uses floor division for integer operands" do
+    ruby_methods("7 / 2").should contain "7 // 2"
+  end
+
+  it "leaves float division as /" do
+    source = ruby_methods("7 / 2.0")
+    source.should contain "7 / 2.0"
+    source.should_not contain "//"
+  end
+
+  it "routes unknown division operands through the runtime shim" do
+    ruby_methods("value / 2").should contain "Railcar.__div(value, 2)"
+  end
+
+  it "converts zero-argument round on floats to an integer" do
+    result = ruby_methods("3.14.round")
+    result.should contain "round(:ties_away)"
+    result.should contain ".to_i"
+  end
+
+  it "leaves round with digits as a float" do
+    result = ruby_methods("3.14159.round(2)")
+    result.should contain "round(2"
+    result.should_not contain ".to_i"
+  end
+
+  it "converts ceil and floor on floats to integers" do
+    ruby_methods("3.1.ceil").should contain ".ceil.to_i"
+    ruby_methods("3.9.floor").should contain ".floor.to_i"
+  end
+
   it "ignores an escaped %% before a literal p" do
     result = ruby_methods(%(format("%%p")))
     result.should contain "%%p"

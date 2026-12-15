@@ -20,6 +20,7 @@
 # stays pinned by that case so any future drift shows up.
 
 require "compiler/crystal/syntax"
+require "./types"
 require "../generator/translation_notes"
 
 module Railcar
@@ -205,6 +206,11 @@ module Railcar
       any? all? none? find detect flat_map each_slice]
 
     def transform(node : Crystal::Call) : Crystal::ASTNode
+      # Ruby's Float#round/ceil/floor return Integers when no digits argument
+      # is given; Crystal's return Float64. Remember to convert the result after
+      # the call has been rewritten and its children transformed.
+      integer_result = false
+
       # Ruby's padding methods take a String pad; Crystal takes a Char. A
       # one-character literal is the only case that can convert.
       if node.name.in?("center", "ljust", "rjust") && node.args.size == 2 &&
@@ -262,6 +268,8 @@ module Railcar
       # (12.34, 2). Crystal has the Ruby mode under mode: :ties_away. Ruby's
       # half: :up/:even keyword maps onto the same modes.
       if node.name == "round" && node.obj && node.block.nil?
+        no_args = node.args.empty? && (node.named_args.nil? || node.named_args.try(&.empty?))
+        integer_result = true if no_args && Types.infer(node.obj) == "Float64"
         applied = false
         if named = node.named_args
           if half = named.find { |na| na.name == "half" }
@@ -295,6 +303,12 @@ module Railcar
                 "mode", Crystal::SymbolLiteral.new("ties_away").as(Crystal::ASTNode))
           end
         end
+      end
+
+      if node.name.in?("ceil", "floor") && node.obj && node.args.empty? &&
+         node.named_args.nil? && node.block.nil? &&
+         Types.infer(node.obj) == "Float64"
+        integer_result = true
       end
 
       if node.obj.nil? && (conversion = CONVERSIONS[node.name]?) &&
@@ -337,7 +351,53 @@ module Railcar
       })
       node.block = node.block.try(&.transform(self).as(Crystal::Block))
 
+      if node.name == "/" && node.obj && node.args.size == 1 &&
+         node.named_args.nil? && node.block.nil?
+        if rewritten = rewrite_division(node)
+          return rewritten
+        end
+      end
+
+      if integer_result
+        result = Crystal::Call.new(node, "to_i")
+        result.location = node.location
+        return result
+      end
+
       node
+    end
+
+    INTEGER_TYPES = %w[Int8 Int16 Int32 Int64 Int128 UInt8 UInt16 UInt32 UInt64 UInt128]
+    FLOAT_TYPES   = %w[Float32 Float64]
+
+    private def numeric_type?(type : String?) : Bool
+      return false unless type
+      INTEGER_TYPES.includes?(type) || FLOAT_TYPES.includes?(type)
+    end
+
+    # Ruby divides integers with floor division (`-7 / 2 == -4`) while
+    # Crystal's `/` always produces a float; Crystal spells integer floor
+    # division `//`. When both types are statically visible, emit the direct
+    # operator. When either type is unknown, route through the shim, which
+    # dispatches on the runtime types and falls back to the receiver's own `/`
+    # for non-numeric objects.
+    private def rewrite_division(node : Crystal::Call) : Crystal::ASTNode?
+      left = node.obj.not_nil!
+      right = node.args[0]
+      left_type = Types.infer(left)
+      right_type = Types.infer(right)
+      if left_type && right_type && numeric_type?(left_type) && numeric_type?(right_type)
+        if INTEGER_TYPES.includes?(left_type) && INTEGER_TYPES.includes?(right_type)
+          node.name = "//"
+        end
+        return nil
+      end
+
+      rewritten = Crystal::Call.new(
+        Crystal::Path.new(["Railcar"]), "__div",
+        [left, right] of Crystal::ASTNode)
+      rewritten.location = node.location
+      rewritten.as(Crystal::ASTNode)
     end
   end
 end

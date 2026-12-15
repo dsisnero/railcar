@@ -281,9 +281,10 @@ module Railcar
                when "Integer" then "Int32"
                when "Float"   then "Float64"
                  # Ruby's standard error root is Crystal's Exception.
-               when "StandardError" then "Exception"
-               when "RuntimeError"  then "Exception"
-               else                      node.name
+               when "StandardError"     then "Exception"
+               when "RuntimeError"      then "Exception"
+               when "ZeroDivisionError" then "DivisionByZeroError"
+               else                          node.name
                end
         locate(Crystal::Path.new(name), node)
       when Prism::ConstantPathNode

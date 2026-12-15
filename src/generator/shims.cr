@@ -73,6 +73,34 @@ module Railcar
       end
       CRYSTAL
 
+    # Ruby's `/` divides integers with floor division and returns a Float when
+    # either side is a Float. Crystal's `/` always returns a Float, and `//`
+    # always floors; route unknown operand types through overloads so both
+    # runtime cases match Ruby, with a fallback for user-defined operators.
+    DIVISION = <<-CRYSTAL
+      module Railcar
+        def self.__div(a : Int, b : Int)
+          a // b
+        end
+
+        def self.__div(a : Int, b : Float)
+          a / b
+        end
+
+        def self.__div(a : Float, b : Int)
+          a / b
+        end
+
+        def self.__div(a : Float, b : Float)
+          a / b
+        end
+
+        def self.__div(a, b)
+          a / b
+        end
+      end
+      CRYSTAL
+
     # Ruby's frozen? has no meaning in Crystal, where nothing is frozen.
     FROZEN = <<-CRYSTAL
       abstract struct Value
@@ -102,6 +130,7 @@ module Railcar
       "fetch"   => HASH_FETCH,
       "frozen?" => FROZEN,
       "sort"    => HASH_SORT,
+      "__div"   => DIVISION,
     }
 
     def self.inject(source : String, ast : Crystal::ASTNode) : String
@@ -115,44 +144,23 @@ module Railcar
     end
 
     # Collects the method names actually called anywhere in the program.
-    class Names
+    class Names < Crystal::Visitor
       getter found = Set(String).new
 
       def initialize(@wanted : Set(String))
       end
 
+      def visit(node : Crystal::ASTNode)
+        true
+      end
+
+      def visit(node : Crystal::Call)
+        @found << node.name if @wanted.includes?(node.name)
+        true
+      end
+
       def walk(node : Crystal::ASTNode?) : Set(String)
-        return @found unless node
-
-        case node
-        when Crystal::Expressions
-          node.as(Crystal::Expressions).expressions.each { |e| walk(e) }
-        when Crystal::Call
-          call = node.as(Crystal::Call)
-          @found << call.name if @wanted.includes?(call.name)
-          walk(call.obj)
-          call.args.each { |a| walk(a) }
-          walk(call.block.try(&.body))
-        when Crystal::Def
-          walk(node.as(Crystal::Def).body)
-        when Crystal::VisibilityModifier
-          walk(node.as(Crystal::VisibilityModifier).exp)
-        when Crystal::ClassDef
-          walk(node.as(Crystal::ClassDef).body)
-        when Crystal::ModuleDef
-          walk(node.as(Crystal::ModuleDef).body)
-        when Crystal::If, Crystal::Unless
-          walk(node.then); walk(node.else)
-        when Crystal::While, Crystal::Until
-          walk(node.body)
-        when Crystal::Block
-          walk(node.as(Crystal::Block).body)
-        when Crystal::ProcLiteral
-          walk(node.as(Crystal::ProcLiteral).def.body)
-        when Crystal::Assign
-          walk(node.as(Crystal::Assign).value)
-        end
-
+        node.try(&.accept(self))
         @found
       end
     end
