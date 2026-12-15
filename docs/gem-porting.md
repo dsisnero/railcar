@@ -36,10 +36,18 @@ tools/ports/terminal-table/
 ```bash
 make                                   # build build/railcar
 ruby tools/corpus.rb fetch terminal-table
+ruby tools/corpus.rb port liquid       # show resolved port artifact paths
 ruby tools/corpus.rb verify terminal-table
 # or
 make verify GEM=terminal-table
 ```
+
+Port artifacts are discovered by convention under `tools/ports/<gem>/`
+(`driver.rb`, `spec_driver.rb`, `annotations.json`, `shims.cr`), so adding a
+spec object driver or shim does not require editing JSON. `port.json` is only
+needed for overrides such as the observation `prefix`, a different `require`
+name, or non-default paths. The port helper is implemented in Ruby in
+`tools/corpus.rb`; do not edit `port.json` with ad hoc Python/shell snippets.
 
 `verify`:
 

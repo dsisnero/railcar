@@ -54,6 +54,8 @@ GEMS = [
     repo: "https://github.com/mustache/mustache.git",      ref: "v1.1.3" },
   { name: "kramdown",       version: "2.6.1",  tier: :driver,
     repo: "https://github.com/gettalong/kramdown.git",     ref: "2.6.1" },
+  { name: "liquid",         version: "5.14.1", tier: :driver,
+    repo: "https://github.com/Shopify/liquid.git",         ref: "v5.14.1" },
 
   # --- census tier: translate only ---
   # Rails-engine code: modern, idiomatic, and heavily framework-dependent.
@@ -95,6 +97,9 @@ DRIVERS = {
     CR
   "kramdown" => <<~CR,
     puts Kramdown::Document.new("# Hi\n\nthere").to_html
+    CR
+  "liquid" => <<~CR,
+    puts Liquid::Template.parse("Hello {{ name | upcase }}!").render({"name" => "Ada"})
     CR
 }
 
@@ -520,16 +525,29 @@ end
 
 def port_info(name)
   dir = File.join(ROOT, "tools", "ports", name)
+  return nil unless Dir.exist?(dir)
   path = File.join(dir, "port.json")
-  return nil unless File.exist?(path)
-  info = JSON.parse(File.read(path))
+  info = File.exist?(path) ? JSON.parse(File.read(path)) : {}
   info["dir"] = dir
+  # Conventional artifact names remove boilerplate JSON edits: a port needs a
+  # port.json only for overrides (prefix, require, non-default paths).
+  {
+    "driver" => "driver.rb",
+    "observe" => "spec_driver.rb",
+    "annotations" => "annotations.json",
+    "shims" => "shims.cr",
+  }.each do |key, default|
+    next if info.key?(key)
+    info[key] = default if File.exist?(File.join(dir, default))
+  end
+  info["require"] ||= name
+  info["configured"] = File.exist?(path)
   info
 end
 
 def verify_port(gem)
   info = port_info(gem[:name])
-  abort "no port config for #{gem[:name]} (expected tools/ports/#{gem[:name]}/port.json)" unless info
+  abort "no port directory for #{gem[:name]} (expected tools/ports/#{gem[:name]}/)" unless info
 
   dir = gem_dir(gem)
   fetch(gem) unless Dir.exist?(dir)
@@ -879,6 +897,26 @@ def drive(gem, dir, driver: nil, rounds: 20)
   end
 
   { gem: gem, annotations: annotations, surface: surface, rounds: last_round, error: error }
+end
+
+if command == "port"
+  selected.each do |gem|
+    info = port_info(gem[:name])
+    unless info
+      puts format("%-16s no port directory (expected tools/ports/%s/)", gem[:name], gem[:name])
+      next
+    end
+    mode = info["configured"] ? "port.json + conventions" : "conventions only"
+    puts format("%-16s %s", gem[:name], mode)
+    puts "  directory:   #{info['dir'].sub("#{ROOT}/", '')}"
+    puts "  prefix:      #{info['prefix'] || '(all classes)'}"
+    puts "  require:     #{info['require']}"
+    %w[driver observe annotations shims].each do |key|
+      value = info[key] ? File.join(info["dir"], info[key]).sub("#{ROOT}/", "") : "(none)"
+      puts format("  %-12s %s", "#{key}:", value)
+    end
+  end
+  exit 0
 end
 
 if command == "verify"
