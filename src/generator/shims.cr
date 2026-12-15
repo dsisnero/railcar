@@ -101,6 +101,35 @@ module Railcar
       end
       CRYSTAL
 
+    # Ruby's catch/throw unwind control flow to the matching catch tag. Crystal
+    # has no non-local throw, so use a generic exception carrying the tag and
+    # value; only the helper catches it, and it re-raises non-matching tags.
+    CATCH_THROW = <<-CRYSTAL
+      class Railcar::CatchThrow(T, V) < Exception
+        getter tag : T
+        getter value : V
+
+        def initialize(@tag : T, @value : V)
+          super("throw")
+        end
+      end
+
+      module Railcar
+        def self.__throw(tag : T, value : V) forall T, V
+          raise CatchThrow(T, V).new(tag, value)
+        end
+
+        def self.__catch(tag : T, &) forall T
+          begin
+            yield
+          rescue ex : CatchThrow
+            raise ex unless ex.tag == tag
+            ex.value
+          end
+        end
+      end
+      CRYSTAL
+
     # Ruby's String#lines keeps each line's terminator; Crystal's strips it.
     STRING_LINES = <<-CRYSTAL
       class String
@@ -141,6 +170,8 @@ module Railcar
       "sort"    => HASH_SORT,
       "__div"   => DIVISION,
       "__lines" => STRING_LINES,
+      "__catch" => CATCH_THROW,
+      "__throw" => CATCH_THROW,
     }
 
     def self.inject(source : String, ast : Crystal::ASTNode) : String

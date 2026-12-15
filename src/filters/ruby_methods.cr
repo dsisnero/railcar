@@ -249,6 +249,19 @@ module Railcar
         node.name = "__lines"
       end
 
+      # Ruby's catch/throw non-local control flow maps to a tagged exception
+      # helper. Leave user-defined catch/throw methods alone.
+      if node.obj.nil? && node.name == "catch" && node.args.size == 1 &&
+         node.block && !@defined_methods.includes?("catch")
+        node.name = "__catch"
+        node.obj = Crystal::Path.new(["Railcar"])
+      elsif node.obj.nil? && node.name == "throw" && node.args.size.in?(1, 2) &&
+            !@defined_methods.includes?("throw")
+        node.name = "__throw"
+        node.obj = Crystal::Path.new(["Railcar"])
+        node.args << Crystal::NilLiteral.new.as(Crystal::ASTNode) if node.args.size == 1
+      end
+
       # Ruby's sum defaults its accumulator to 0. Crystal's zero-argument sum
       # on an empty splat array (Array(NoReturn)) yields an empty array rather
       # than 0; passing the 0 initial matches Ruby for numeric collections.

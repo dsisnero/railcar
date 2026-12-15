@@ -92,6 +92,17 @@ describe Railcar::RubyMethods do
     ruby_methods("text.lines(\"|\")").should_not contain "__lines"
   end
 
+  it "lowers Ruby catch/throw to tagged exception helpers" do
+    source = ruby_methods("result = catch(:done) do\n  throw :done, 42\nend")
+    source.should contain "Railcar.__catch(:done)"
+    source.should contain "Railcar.__throw(:done, 42)"
+  end
+
+  it "leaves user-defined catch/throw methods alone" do
+    source = ruby_methods("def catch(x)\n  x\nend\ncatch(1)")
+    source.should_not contain "__catch"
+  end
+
   it "ignores an escaped %% before a literal p" do
     result = ruby_methods(%(format("%%p")))
     result.should contain "%%p"
