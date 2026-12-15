@@ -114,7 +114,43 @@ if idx = ARGV.index("--emit")
   print "\n" unless crystal.ends_with?('\n')
 
   if ARGV.includes?("--stats")
-    if Railcar::Notes.empty?
+    if ARGV.includes?("--json")
+      STDERR.puts(JSON.build(indent: 2) do |json|
+        json.object do
+          json.field "total", Railcar::Notes.all.size
+          json.field "markers" do
+            json.array do
+              Railcar::Notes.summary.each do |marker, node_type, count, reason|
+                json.object do
+                  json.field "code", marker.split(' ').first
+                  json.field "node_type", node_type
+                  json.field "marker", marker
+                  json.field "count", count
+                  json.field "kind", Railcar::Notes.kind_for(node_type)
+                  json.field "reason", reason
+                end
+              end
+            end
+          end
+          json.field "occurrences" do
+            json.array do
+              Railcar::Notes.all.each do |note|
+                json.object do
+                  json.field "code", note.code
+                  json.field "node_type", note.node_type
+                  json.field "marker", note.marker
+                  json.field "file", note.file
+                  json.field "line", note.line
+                  json.field "column", note.column
+                  json.field "kind", Railcar::Notes.kind_for(note.node_type)
+                  json.field "reason", note.reason
+                end
+              end
+            end
+          end
+        end
+      end)
+    elsif Railcar::Notes.empty?
       STDERR.puts "railcar: fully translated (no approximations)"
     else
       STDERR.puts "railcar: #{Railcar::Notes.all.size} untranslated construct(s):"

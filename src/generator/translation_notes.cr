@@ -124,6 +124,60 @@ module Railcar
       "DynamicRequire"                    => "a dynamic require call has no Crystal equivalent; it was treated as satisfied (true), because Crystal links code at compile time. Any file it would have loaded must be required statically",
     }
 
+    # Marker severity for the machine-readable ledger. Kept explicit rather
+    # than inferred from prose so the classification can be reviewed and tests
+    # can pin representative kinds.
+    SEMANTIC_DIVERGENCE = Set{
+      "AndNode", "OrNode", "DynamicSymbol", "StringAppend", "AttributeRead",
+      "NilStripped", "ArgumentCast", "ClassIvar", "RegexDotAllOption",
+      "IncompatibleRegex", "TopLevelInclude", "DynamicRequire", "Autoload",
+      "RequireGuard", "XStringNode", "ProcParameterType", "BlockParameterType",
+      "TypeFallback", "MethodMissingMacro", "HoistedDef", "ConditionalType",
+      "CapabilityProbe", "ReservedNilQuestion", "IvarAnnotated", "AttributeType",
+      "GlobalVariableReadNode", "ClassVariableReadNode", "ClassVariableWriteNode",
+      "NumberedReferenceReadNode", "EmbeddedVariableNode", "WhenNode",
+      "YieldNode", "RescueNode", "EnsureNode", "RetryNode", "ReturnNode",
+      "ForNode", "SplatNode", "SuperNode", "ForwardingSuperNode",
+      "LocalVariableAndWriteNode", "LocalVariableOrWriteNode",
+      "CallOperatorWriteNode", "InstanceVariableOrWriteNode", "BreakNode",
+      "IndexOrWriteNode", "InstanceVariableOperatorWriteNode", "CallAndWriteNode",
+      "IndexAndWriteNode", "GlobalVariableWriteNode",
+      "GlobalVariableOperatorWriteNode", "ConstantPathWriteNode",
+      "CallOperatorWriteNode", "BlockArgumentNode", "CaseMatchNode", "InNode",
+      "ArrayPatternNode", "HashPatternNode", "CapturePatternNode",
+      "MatchPredicateNode", "MatchRequiredNode", "ImplicitNode",
+      "MatchRequiredNode", "LocalVariableTargetNode", "MultiTargetNode",
+      "MultiWriteNode", "WhenNode", "NextNode", "RangeNode",
+    }.to_set
+
+    COMPILE_BLOCKER = Set{
+      "ReservedMethod", "DynamicDispatch", "RuntimeMetaprogramming",
+      "EmptyCollectionLiteral", "YieldNode", "ForNode", "SuperNode",
+      "ForwardingSuperNode", "SplatNode", "ConstantWriteNode",
+      "ConstantPathWriteNode", "CallOperatorWriteNode",
+      "InstanceVariableOrWriteNode", "IndexOrWriteNode",
+      "InstanceVariableOperatorWriteNode", "CallAndWriteNode",
+      "IndexAndWriteNode", "GlobalVariableWriteNode",
+      "GlobalVariableOperatorWriteNode", "MultiWriteNode", "MultiTargetNode",
+      "LocalVariableTargetNode", "LocalVariableAndWriteNode",
+      "LocalVariableOrWriteNode", "BlockArgumentNode", "UnlessNode",
+      "UntilNode", "WhileNode", "RescueNode", "EnsureNode", "RetryNode",
+      "ReturnNode", "EmbeddedVariableNode", "CaseMatchNode", "InNode",
+      "ArrayPatternNode", "HashPatternNode", "CapturePatternNode",
+      "MatchPredicateNode", "MatchRequiredNode", "ImplicitNode",
+      "NumberedReferenceReadNode",
+    }.to_set
+
+    def self.kind_for(node_type : String) : String
+      if COMPILE_BLOCKER.includes?(node_type)
+        "compile_blocker"
+      elsif SEMANTIC_DIVERGENCE.includes?(node_type)
+        "semantic_divergence"
+      else
+        "approximation"
+      end
+    end
+
     DEFAULT_REASON = "no handler implemented for this node type; emitted its children as a sequence"
 
     def self.reason_for(node_type : String) : String

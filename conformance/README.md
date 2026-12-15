@@ -65,7 +65,10 @@ translated. Markers let a whole app compile, run, and be inspected, with the
 approximations visible at the exact lines that need work.
 
 `railcar --emit --stats` prints the aggregated triage list, and the harness
-collects it across the corpus:
+collects it across the corpus. `railcar --emit FILE --stats --json` prints the
+same ledger as JSON on stderr (per-marker counts and per-occurrence file/line
+plus a kind: `approximation`, `compile_blocker`, or `semantic_divergence`),
+leaving stdout as the generated Crystal source:
 
 ```
 $ ruby tools/conformance.rb --stats

@@ -65,6 +65,12 @@ describe "translation notes" do
     Crystal::Parser.parse(code).should_not be_nil
   end
 
+  it "classifies marker kinds for the machine-readable ledger" do
+    Railcar::Notes.kind_for("DynamicSymbol").should eq "semantic_divergence"
+    Railcar::Notes.kind_for("DynamicDispatch").should eq "compile_blocker"
+    Railcar::Notes.kind_for("SomeFutureNote").should eq "approximation"
+  end
+
   it "reset clears both the note list and the per-node tags" do
     translate_with_marks("x = defined?(foo)\n")
     Railcar::Notes.all.should_not be_empty
