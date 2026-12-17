@@ -5,6 +5,7 @@
 # validations, associations, interface implementation.
 
 require "compiler/crystal/syntax"
+require "../../generator/model_extractor"
 
 module Railcar
   module Cr2Go
@@ -20,7 +21,7 @@ module Railcar
       }
 
       def emit_model(node : Crystal::ClassDef, class_name : String, schema : TableSchema, app_name : String,
-                     broadcast_ast : Crystal::ASTNode? = nil) : String
+                     broadcast_ast : Crystal::ASTNode? = nil, scopes : Array(Scope) = [] of Scope) : String
         io = IO::Memory.new
         singular = Inflector.underscore(class_name)
         table_name = Inflector.pluralize(singular)
@@ -132,6 +133,9 @@ module Railcar
 
         # Static functions: Find, All, Count, Last, Create
         emit_static_functions(io, class_name, table_name, schema, app_name)
+
+        # Scope functions
+        emit_scopes(io, class_name, table_name, schema, scopes)
 
         # Convenience: Save, Update
         io << "func (m *#{class_name}) Save() error { return railcar.Save(m) }\n\n"
@@ -455,6 +459,55 @@ module Railcar
         io << "\tif err != nil { return m, err }\n"
         io << "\treturn m, nil\n"
         io << "}\n\n"
+      end
+
+      private def emit_scopes(io : IO, class_name : String, table_name : String,
+                              schema : TableSchema, scopes : Array(Scope))
+        scopes.each do |scope|
+          next unless scope.supported
+          func = "#{go_field_name(scope.name)}#{class_name}s"
+          param_types = scope_param_types(scope, schema)
+          args = scope.params.map { |p| "#{p} #{param_types[p]? || "string"}" }.join(", ")
+          cond_entries = scope.conditions.map do |cond|
+            "#{cond.column.inspect}: #{scope_value_go(cond)}"
+          end
+          cond_map = cond_entries.empty? ? "map[string]any{}" : "map[string]any{#{cond_entries.join(", ")}}"
+          order = scope.orders.empty? ? "id" : scope.orders.map { |o| "#{o.column} #{o.direction}" }.join(", ")
+          limit = scope.limit || 0_i64
+
+          io << "func #{func}(#{args}) ([]*#{class_name}, error) {\n"
+          io << "\treturn railcar.Query(func() *#{class_name} { return New#{class_name}() }, #{table_name.inspect}, #{cond_map}, #{order.inspect}, #{limit})\n"
+          io << "}\n\n"
+        end
+      end
+
+      private def scope_param_types(scope : Scope, schema : TableSchema) : Hash(String, String)
+        types = {} of String => String
+        scope.params.each { |p| types[p] = "string" }
+        scope.conditions.each do |cond|
+          next unless cond.value_kind == "param"
+          col = schema.columns.find { |c| c.name == cond.column }
+          if col
+            types[cond.value] = case col.type.downcase
+                                when "integer", "references" then "int64"
+                                when "boolean" then "bool"
+                                when "float", "real", "double" then "float64"
+                                else "string"
+                                end
+          end
+        end
+        types
+      end
+
+      private def scope_value_go(cond : ScopeCondition) : String
+        case cond.value_kind
+        when "string"  then cond.value.inspect
+        when "integer" then cond.value
+        when "bool"    then cond.value
+        when "nil"     then "nil"
+        when "param"   then cond.value
+        else                "nil"
+        end
       end
 
       # --- Type mapping ---

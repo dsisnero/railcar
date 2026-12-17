@@ -68,6 +68,32 @@ defmodule Railcar.Record do
         Enum.map(rows, &from_row/1)
       end
 
+      def scope_query(conditions \\ %{}, order_by \\ "id", limit \\ nil) do
+        db = Railcar.Repo.db()
+        {clauses, values} =
+          Enum.reduce(conditions, {[], []}, fn {k, v}, {cs, vs} ->
+            {cs ++ ["#{k} = ?"], vs ++ [v]}
+          end)
+
+        sql = "SELECT * FROM #{@table}"
+        sql = if clauses == [] do
+          sql
+        else
+          sql <> " WHERE " <> Enum.join(clauses, " AND ")
+        end
+        sql = sql <> " ORDER BY #{order_by}"
+        {sql, values} = if limit != nil do
+          {sql <> " LIMIT ?", values ++ [limit]}
+        else
+          {sql, values}
+        end
+        {:ok, stmt} = Exqlite.Sqlite3.prepare(db, sql)
+        Exqlite.Sqlite3.bind(stmt, values)
+        rows = fetch_all(db, stmt)
+        Exqlite.Sqlite3.release(db, stmt)
+        Enum.map(rows, &from_row/1)
+      end
+
       def count do
         db = Railcar.Repo.db()
         {:ok, stmt} = Exqlite.Sqlite3.prepare(db, "SELECT COUNT(*) FROM #{@table}")

@@ -220,7 +220,7 @@ Despite all of this, the proof of concept produces real, observable results: a R
 
 Many common Rails patterns are not yet implemented:
 
-- **Models** -- scopes, enums, callbacks (beyond stripping), polymorphic associations, `has_one :through`, custom validators
+- **Models** -- enums, callbacks (beyond stripping), polymorphic associations, `has_one :through`, custom validators
 - **Controllers** -- filters beyond `before_action`, rescue_from, streaming, multi-format responses
 - **Views** -- Action Text, complex form builders, content_for, layout transpilation
 - **Ruby standard library** -- string, array, hash methods beyond the basics. Handled via table-driven `MethodMap` that maps Ruby methods to target-native equivalents (same approach as [Ruby2JS's functions filter](https://www.ruby2js.com/docs/filters/functions))

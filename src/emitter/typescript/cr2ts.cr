@@ -117,7 +117,11 @@ module Railcar
 
         # Method definitions
         method_defs.each do |defn|
-          emit_method(defn, io, class_name)
+          if defn.receiver.is_a?(Crystal::Var) && defn.receiver.as(Crystal::Var).name == "self"
+            emit_static_method(defn, io, class_name)
+          else
+            emit_method(defn, io, class_name)
+          end
           io << "\n"
         end
 
@@ -127,12 +131,29 @@ module Railcar
         io << "  static override create(attrs?: Record<string, unknown>): #{class_name} { return super.create(attrs) as #{class_name}; }\n"
         io << "  static override last(): #{class_name} | null { return super.last() as #{class_name} | null; }\n"
         io << "  static override where(conditions: Record<string, unknown>): #{class_name}[] { return super.where(conditions) as #{class_name}[]; }\n"
+        io << "  static override scopeQuery(conditions: Record<string, unknown> = {}, orderBy: string | null = \"id\", limit: number | null = null): #{class_name}[] { return super.scopeQuery(conditions, orderBy, limit) as #{class_name}[]; }\n"
         io << "  static override fromRow(row: Record<string, unknown>): #{class_name} { return super.fromRow(row) as #{class_name}; }\n"
 
         io << "}\n"
         io << "MODEL_REGISTRY[\"#{class_name}\"] = #{class_name};\n"
 
         io.to_s
+      end
+
+      private def emit_static_method(defn : Crystal::Def, io : IO, class_name : String)
+        name = ts_method_name(defn.name)
+        ret_type = map_return_type(defn.return_type)
+        needs_return = ret_type != ": void"
+        params = defn.args.map do |arg|
+          if restriction = arg.restriction
+            "#{arg.name}: #{map_type(restriction)}"
+          else
+            "#{arg.name}: unknown"
+          end
+        end.join(", ")
+        io << "  static #{name}(#{params})#{ret_type} {\n"
+        emit_method_body(defn.body, io, class_name, indent: 2, implicit_return: needs_return)
+        io << "  }\n"
       end
 
       private def emit_method(defn : Crystal::Def, io : IO, class_name : String)
@@ -381,6 +402,9 @@ module Railcar
         when Crystal::ArrayLiteral
           elements = node.elements.map { |e| emit_expr(e) }
           "[#{elements.join(", ")}]"
+        when Crystal::HashLiteral
+          entries = node.entries.map { |e| "#{emit_expr(e.key)}: #{emit_expr(e.value)}" }
+          "{#{entries.join(", ")}}"
         when Crystal::StringInterpolation
           parts = node.expressions.map do |part|
             case part

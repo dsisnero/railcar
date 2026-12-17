@@ -181,7 +181,7 @@ module Railcar
 
         # Emit via Cr2Ex
         next unless ast.is_a?(Crystal::ClassDef)
-        source = emitter.emit_model(ast.as(Crystal::ClassDef), name, schema)
+        source = emitter.emit_model(ast.as(Crystal::ClassDef), name, schema, model.scopes)
 
         # Append broadcast callbacks (still structural — uses extracted metadata)
         io = IO::Memory.new

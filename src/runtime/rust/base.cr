@@ -215,6 +215,11 @@ module Railcar
     def broadcast_remove_to(channel : String, target : String? = nil)
     end
 
+    # Scope query stub — real runtimes implement the actual SQL.
+    def self.scope_query(conditions = {} of String => DB::Any, order_by = nil, limit = nil) : Array(self)
+      [] of self
+    end
+
     def self.table_name : String
       ""
     end

@@ -413,6 +413,29 @@ export class ApplicationRecord {
     return rows.map((r) => this.fromRow(r));
   }
 
+  static scopeQuery(
+    conditions: Record<string, unknown> = {},
+    orderBy: string | null = "id",
+    limit: number | null = null
+  ): ApplicationRecord[] {
+    const keys = Object.keys(conditions);
+    const clauses = keys.map((k) => `${k} = ?`).join(" AND ");
+    const values: unknown[] = keys.map((k) => conditions[k]);
+    let sql = `SELECT * FROM ${this.TABLE}`;
+    if (keys.length > 0) {
+      sql += ` WHERE ${clauses}`;
+    }
+    if (orderBy) {
+      sql += ` ORDER BY ${orderBy}`;
+    }
+    if (limit !== null) {
+      sql += " LIMIT ?";
+      values.push(limit);
+    }
+    const rows = this.db!.prepare(sql).all(...values) as Record<string, unknown>[];
+    return rows.map((r) => this.fromRow(r));
+  }
+
   static count(): number {
     const row = this.db!.prepare(
       `SELECT COUNT(*) as cnt FROM ${this.TABLE}`

@@ -154,6 +154,43 @@ func Where[T Model](factory func() T, tableName string, conditions map[string]an
 	return results, nil
 }
 
+// Query returns records matching optional conditions, ordering, and limit.
+func Query[T Model](factory func() T, tableName string, conditions map[string]any, orderBy string, limit int) ([]T, error) {
+	query := "SELECT * FROM " + tableName
+	var values []any
+	if len(conditions) > 0 {
+		var clauses []string
+		for k, v := range conditions {
+			clauses = append(clauses, k+" = ?")
+			values = append(values, v)
+		}
+		query += " WHERE " + strings.Join(clauses, " AND ")
+	}
+	if orderBy != "" {
+		query += " ORDER BY " + orderBy
+	}
+	if limit > 0 {
+		query += " LIMIT ?"
+		values = append(values, limit)
+	}
+	rows, err := DB.Query(query, values...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var results []T
+	for rows.Next() {
+		record := factory()
+		if err := record.ScanRow(rows); err != nil {
+			return nil, err
+		}
+		record.SetPersisted(true)
+		results = append(results, record)
+	}
+	return results, nil
+}
+
 // Count returns the number of records in a table.
 func Count(tableName string) (int, error) {
 	var count int

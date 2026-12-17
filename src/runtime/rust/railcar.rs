@@ -159,6 +159,42 @@ pub fn where_eq<T: Model>(column: &str, value: i64) -> Result<Vec<T>, String> {
     })
 }
 
+pub fn query<T: Model>(
+    conditions: &[(&str, rusqlite::types::Value)],
+    order_by: &str,
+    limit: Option<i64>,
+) -> Result<Vec<T>, String> {
+    with_db(|conn| {
+        let mut sql = format!("SELECT * FROM {}", T::table_name());
+        if !conditions.is_empty() {
+            let clauses: Vec<String> = conditions
+                .iter()
+                .map(|(col, _)| format!("{} = ?", col))
+                .collect();
+            sql.push_str(" WHERE ");
+            sql.push_str(&clauses.join(" AND "));
+        }
+        if !order_by.is_empty() {
+            sql.push_str(&format!(" ORDER BY {}", order_by));
+        }
+        if let Some(n) = limit {
+            sql.push_str(&format!(" LIMIT {}", n));
+        }
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(
+            rusqlite::params_from_iter(conditions.iter().map(|(_, v)| v.clone())),
+            |row| T::from_row(row),
+        )?;
+        let mut results = Vec::new();
+        for row in rows {
+            let mut record = row?;
+            record.set_persisted(true);
+            results.push(record);
+        }
+        Ok(results)
+    })
+}
+
 pub fn count(table_name: &str) -> Result<i64, String> {
     with_db(|conn| {
         conn.query_row(

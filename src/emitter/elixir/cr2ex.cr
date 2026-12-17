@@ -8,6 +8,7 @@
 # Shared emit_stmt / emit_value / emit_call handle Elixir syntax.
 
 require "compiler/crystal/syntax"
+require "../../generator/model_extractor"
 require "../../generator/inflector"
 require "../../generator/schema_extractor"
 require "../../generator/type_resolver"
@@ -23,7 +24,8 @@ module Railcar
 
       # ── Model emission ──
 
-      def emit_model(node : Crystal::ClassDef, class_name : String, schema : TableSchema) : String
+      def emit_model(node : Crystal::ClassDef, class_name : String, schema : TableSchema,
+                     scopes : Array(Scope) = [] of Scope) : String
         io = IO::Memory.new
         singular = Inflector.underscore(class_name)
         table_name = Inflector.pluralize(singular)
@@ -46,8 +48,38 @@ module Railcar
           end
         end
 
+        scopes.each do |scope|
+          next unless scope.supported
+          io << "\n"
+          emit_scope(scope, io)
+        end
+
         io << "\nend\n"
         io.to_s
+      end
+
+      private def emit_scope(scope : Scope, io : IO)
+        args = scope.params.join(", ")
+        cond_entries = scope.conditions.map do |cond|
+          "#{cond.column.inspect} => #{scope_value_ex(cond)}"
+        end
+        cond_map = cond_entries.empty? ? "%{}" : "%{#{cond_entries.join(", ")}}"
+        order = scope.orders.empty? ? "id" : scope.orders.map { |o| "#{o.column} #{o.direction}" }.join(", ")
+        limit = scope.limit ? scope.limit.to_s : "nil"
+        io << "  def #{scope.name}(#{args}) do\n"
+        io << "    scope_query(#{cond_map}, #{order.inspect}, #{limit})\n"
+        io << "  end\n"
+      end
+
+      private def scope_value_ex(cond : ScopeCondition) : String
+        case cond.value_kind
+        when "string"  then cond.value.inspect
+        when "integer" then cond.value
+        when "bool"    then cond.value
+        when "nil"     then "nil"
+        when "param"   then cond.value
+        else                "nil"
+        end
       end
 
       private def emit_model_method(defn : Crystal::Def, io : IO, class_name : String)

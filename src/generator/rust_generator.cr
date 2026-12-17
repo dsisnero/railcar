@@ -148,7 +148,9 @@ module Railcar
         next unless schema
 
         broadcast_ast = broadcast_asts[name]?
-        source = emitter.emit_model(ast.as(Crystal::ClassDef), name, schema, app_name, broadcast_ast)
+        model_info = app.models[name]?
+        scopes = model_info.try(&.scopes) || [] of Scope
+        source = emitter.emit_model(ast.as(Crystal::ClassDef), name, schema, app_name, broadcast_ast, scopes)
         singular = Inflector.underscore(name)
 
         File.write(File.join(src_dir, "#{singular}.rs"), source)

@@ -73,6 +73,13 @@ module Railcar
         class_body << build_association_method(assoc)
       end
 
+      # Scope methods (class-level query helpers)
+      class_name = node.name.names.last
+      model_info.scopes.each do |scope|
+        next unless scope.supported
+        class_body << build_scope_method(scope, class_name)
+      end
+
       # Copy custom methods (skip DSL calls and callbacks)
       case body = node.body
       when Crystal::Expressions
@@ -128,6 +135,59 @@ module Railcar
         )
       else
         Crystal::Nop.new
+      end
+    end
+
+    private def build_scope_method(scope : Scope, class_name : String) : Crystal::Def
+      entries = scope.conditions.map do |cond|
+        Crystal::HashLiteral::Entry.new(
+          Crystal::StringLiteral.new(cond.column),
+          scope_value_ast(cond)
+        )
+      end
+      conditions = Crystal::HashLiteral.new(entries)
+
+      order_val : Crystal::ASTNode = if scope.orders.empty?
+        Crystal::NilLiteral.new
+      else
+        order_str = scope.orders.map { |o| "#{o.column} #{o.direction}" }.join(", ")
+        Crystal::StringLiteral.new(order_str)
+      end
+
+      limit_val : Crystal::ASTNode = if lim = scope.limit
+        Crystal::NumberLiteral.new(lim.to_s, :i32)
+      else
+        Crystal::NilLiteral.new
+      end
+
+      call = Crystal::Call.new(
+        Crystal::Var.new("self"),
+        "scope_query",
+        [conditions.as(Crystal::ASTNode), order_val, limit_val]
+      )
+
+      return_type = Crystal::Generic.new(
+        Crystal::Path.new("Array"),
+        [Crystal::Path.new(class_name)] of Crystal::ASTNode
+      )
+
+      Crystal::Def.new(
+        scope.name,
+        scope.params.map { |p| Crystal::Arg.new(p) },
+        body: call,
+        receiver: Crystal::Var.new("self"),
+        return_type: return_type
+      )
+    end
+
+    private def scope_value_ast(cond : ScopeCondition) : Crystal::ASTNode
+      case cond.value_kind
+      when "string"  then Crystal::StringLiteral.new(cond.value)
+      when "integer" then Crystal::NumberLiteral.new(cond.value, :i64)
+      when "bool"    then Crystal::BoolLiteral.new(cond.value == "true")
+      when "nil"     then Crystal::NilLiteral.new
+      when "param"   then Crystal::Var.new(cond.value)
+      else                Crystal::NilLiteral.new
       end
     end
 

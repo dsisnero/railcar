@@ -293,6 +293,24 @@ class ApplicationRecord:
         return [cls.from_row(r) for r in rows]
 
     @classmethod
+    def scope_query(cls, conditions=None, order_by=None, limit=None):
+        sql = f"SELECT * FROM {cls.TABLE}"
+        values = []
+        if conditions:
+            clauses = []
+            for k, v in conditions.items():
+                clauses.append(f"{k} = ?")
+                values.append(v)
+            sql += " WHERE " + " AND ".join(clauses)
+        if order_by:
+            sql += f" ORDER BY {order_by}"
+        if limit is not None:
+            sql += " LIMIT ?"
+            values.append(limit)
+        rows = cls.db.execute(sql, tuple(values)).fetchall()
+        return [cls.from_row(r) for r in rows]
+
+    @classmethod
     def count(cls):
         result = cls.db.execute(
             f"SELECT COUNT(*) FROM {cls.TABLE}").fetchone()

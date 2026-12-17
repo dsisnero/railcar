@@ -49,6 +49,11 @@ module Railcar
       # model "table_name" do ... end
       body_nodes << build_model_block(schema, model)
 
+      # Scope class methods
+      model.scopes.each do |scope|
+        body_nodes << build_scope_method(scope)
+      end
+
       # run_validations override
       validations_def = build_validations(model)
       body_nodes << validations_def if validations_def
@@ -157,6 +162,15 @@ module Railcar
       Crystal::Call.new(nil, "validates", [
         Crystal::Call.new(nil, v.field),
       ] of Crystal::ASTNode, named_args: named_args)
+    end
+
+    private def self.build_scope_method(scope : Scope) : Crystal::Def
+      Crystal::Def.new(
+        scope.name,
+        scope.params.map { |p| Crystal::Arg.new(p) },
+        body: scope.body.clone,
+        receiver: Crystal::Var.new("self")
+      )
     end
 
     private def self.build_validations(model : ModelInfo) : Crystal::ASTNode?

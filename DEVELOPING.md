@@ -123,7 +123,7 @@ The planned ordering of architectural work is in the most recent conversation co
 
 1. Small debt cleanup ✓
 2. Extend semantic analysis to views (thesis move)
-3. Rails pattern filter breadth (scopes, callbacks, enums, polymorphic)
+3. Rails pattern filter breadth (scopes ✓, callbacks, enums, polymorphic)
 4. Ruby language breadth (MethodMap rows, more Crystal AST node kinds)
 5. Status-section infrastructure (layout transpilation, per-request flash, configurable DB)
 6. Generated runtime (write Rails semantics once in Crystal, transpile per target)

@@ -5,6 +5,7 @@
 # validations, associations, CRUD methods.
 
 require "compiler/crystal/syntax"
+require "../../generator/model_extractor"
 
 module Railcar
   module Cr2Rs
@@ -20,7 +21,8 @@ module Railcar
       }
 
       def emit_model(node : Crystal::ClassDef, class_name : String, schema : TableSchema,
-                     app_name : String, broadcast_ast : Crystal::ASTNode? = nil) : String
+                     app_name : String, broadcast_ast : Crystal::ASTNode? = nil,
+                     scopes : Array(Scope) = [] of Scope) : String
         io = IO::Memory.new
         singular = Inflector.underscore(class_name)
         table_name = Inflector.pluralize(singular)
@@ -149,7 +151,7 @@ module Railcar
         emit_validations(io, class_name, body)
 
         # Static functions
-        emit_static_functions(io, class_name, table_name, schema)
+        emit_static_functions(io, class_name, table_name, schema, scopes)
 
         # Broadcast callbacks
         emit_broadcast_callbacks(io, class_name, broadcast_ast)
@@ -514,7 +516,8 @@ module Railcar
         io << "    }\n\n"
       end
 
-      private def emit_static_functions(io : IO, class_name : String, table_name : String, schema : TableSchema)
+      private def emit_static_functions(io : IO, class_name : String, table_name : String,
+                                         schema : TableSchema, scopes : Array(Scope) = [] of Scope)
         singular = Inflector.underscore(class_name)
 
         io << "pub fn find_#{singular}(id: i64) -> Result<#{class_name}, String> {\n"
@@ -548,6 +551,70 @@ module Railcar
         io << "    Ok(m)\n"
         io << "}\n\n"
 
+        emit_scopes(io, class_name, table_name, schema, scopes)
+      end
+
+      private def emit_scopes(io : IO, class_name : String, table_name : String,
+                              schema : TableSchema, scopes : Array(Scope))
+        singular = Inflector.underscore(class_name)
+        scopes.each do |scope|
+          next unless scope.supported
+          func = "#{scope.name}_#{singular}s"
+          param_types = scope_param_types(scope, schema)
+          args = scope.params.map { |p| "#{p}: #{param_types[p]? || "&str"}" }.join(", ")
+          cond_entries = scope.conditions.map do |cond|
+            "(#{cond.column.inspect}, #{scope_value_rust(cond, param_types)})"
+          end
+          conds = cond_entries.empty? ? "&[]" : "&[#{cond_entries.join(", ")}]"
+          order = scope.orders.empty? ? "id" : scope.orders.map { |o| "#{o.column} #{o.direction}" }.join(", ")
+          limit = scope.limit ? "Some(#{scope.limit})" : "None"
+
+          io << "pub fn #{func}(#{args}) -> Result<Vec<#{class_name}>, String> {\n"
+          io << "    railcar::query::<#{class_name}>(#{conds}, #{order.inspect}, #{limit})\n"
+          io << "}\n\n"
+        end
+      end
+
+      private def scope_param_types(scope : Scope, schema : TableSchema) : Hash(String, String)
+        types = {} of String => String
+        scope.params.each { |p| types[p] = "&str" }
+        scope.conditions.each do |cond|
+          next unless cond.value_kind == "param"
+          col = schema.columns.find { |c| c.name == cond.column }
+          if col
+            types[cond.value] = case col.type.downcase
+                                when "integer", "references" then "i64"
+                                when "boolean" then "bool"
+                                when "float", "real", "double" then "f64"
+                                else "&str"
+                                end
+          end
+        end
+        types
+      end
+
+      private def scope_value_rust(cond : ScopeCondition, param_types : Hash(String, String)) : String
+        case cond.value_kind
+        when "string"
+          "rusqlite::types::Value::Text(#{cond.value.inspect}.to_string())"
+        when "integer"
+          "rusqlite::types::Value::Integer(#{cond.value})"
+        when "bool"
+          val = cond.value == "true" ? "1" : "0"
+          "rusqlite::types::Value::Integer(#{val})"
+        when "nil"
+          "rusqlite::types::Value::Null"
+        when "param"
+          pt = param_types[cond.value]? || "&str"
+          case pt
+          when "i64"   then "rusqlite::types::Value::Integer(#{cond.value})"
+          when "bool"  then "rusqlite::types::Value::Integer(if #{cond.value} { 1 } else { 0 })"
+          when "f64"   then "rusqlite::types::Value::Real(#{cond.value})"
+          else              "rusqlite::types::Value::Text(#{cond.value}.to_string())"
+          end
+        else
+          "rusqlite::types::Value::Null"
+        end
       end
 
       private def emit_broadcast_callbacks(io : IO, class_name : String, broadcast_ast : Crystal::ASTNode?)
