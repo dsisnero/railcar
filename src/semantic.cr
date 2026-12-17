@@ -89,3 +89,16 @@ class Crystal::ToSVisitor
     false
   end
 end
+
+
+# Crystal 1.22 moved Crystal::VERSION and other predefined constants into an
+# explicit Program#define_crystal_constants call. The embedded compiler API
+# expects them to exist immediately after Program.new, so initialize them here.
+class Crystal::Program
+  def self.new
+    program = allocate
+    program.initialize
+    program.define_crystal_constants
+    program
+  end
+end
